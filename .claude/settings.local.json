@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -c \"import sqlite3, sys; print\\('sqlite3 ok', sqlite3.sqlite_version\\)\")",
+      "Bash(python -m pip --version)",
+      "Bash(.venv/Scripts/python.exe -m app.cli scrape)",
+      "Bash(python -m py_compile app/*.py app/sources/*.py)",
+      "Bash(python -)",
+      "Bash(.venv/Scripts/python.exe -c \"import app.cli, app.pipeline, app.classify, app.sources.reddit, app.db, app.config; print\\('imports OK'\\)\")",
+      "Bash(python -m app.cli show --limit 15)",
+      "Bash(python -c ' *)",
+      "Bash(python -m pytest tests/test_analyze.py -q)",
+      "Bash(python _diag.py)"
+    ]
+  }
+}

@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Market Radar</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --line:#272b34; --fg:#e6e8ec; --mut:#8b93a1;
+          --accent:#5b9dff; --paid:#3fb950; --chip:#222732; --warn:#d29922;
+          --s-hi:#3fb950; --s-mid:#5b9dff; --s-lo:#8b93a1; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:18px 22px 0; }
+  h1 { margin:0 0 2px; font-size:19px; }
+  .sub { color:var(--mut); font-size:12.5px; margin-bottom:12px; }
+  .views { display:flex; gap:6px; padding:0 22px 12px; }
+  .viewbtn { background:var(--panel); border:1px solid var(--line); color:var(--mut); padding:6px 14px;
+             border-radius:7px; cursor:pointer; font-size:13px; }
+  .viewbtn.active { color:var(--fg); border-color:var(--accent); }
+  /* run controls — drive the whole pipeline from the page, no CLI needed (§14) */
+  .runbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:0 22px 14px; }
+  .runbtn { background:var(--panel); border:1px solid var(--line); color:var(--fg); padding:6px 13px;
+             border-radius:7px; cursor:pointer; font-size:13px; }
+  .runbtn:hover:not(:disabled) { border-color:var(--accent); }
+  .runbtn.primary { background:var(--accent); border-color:var(--accent); color:#06122b; font-weight:600; }
+  .runbtn:disabled { opacity:.45; cursor:not-allowed; }
+  .runcap { display:flex; align-items:center; gap:5px; font-size:12.5px; color:var(--mut); }
+  .runcap input[type=number] { width:62px; padding:4px 6px; }
+  /* sources popover */
+  .src-wrap { position:relative; }
+  .src-toggle { background:var(--panel); border:1px solid var(--line); color:var(--mut); padding:5px 11px;
+                border-radius:7px; cursor:pointer; font-size:12.5px; }
+  .src-toggle:hover { color:var(--fg); border-color:var(--accent); }
+  .src-pop { display:none; position:absolute; top:calc(100% + 6px); left:0; background:var(--panel);
+             border:1px solid var(--line); border-radius:8px; padding:10px 14px; z-index:20;
+             white-space:nowrap; box-shadow:0 4px 16px rgba(0,0,0,.4); }
+  .src-pop.open { display:block; }
+  .src-pop label { display:flex; align-items:center; gap:7px; font-size:13px; padding:3px 0; cursor:pointer; }
+  .runstatus { display:flex; align-items:center; gap:7px; font-size:12.5px; color:var(--mut); min-height:20px; }
+  .runstatus.err { color:#f85149; } .runstatus.ok { color:var(--paid); }
+  .runstatus .runlog { font-family:ui-monospace,Consolas,monospace; font-size:11.5px; opacity:.85; }
+  .spin { width:12px; height:12px; border:2px solid var(--line); border-top-color:var(--accent);
+          border-radius:50%; display:inline-block; animation:spin .8s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .tabs { display:flex; flex-wrap:wrap; gap:6px; padding:0 22px; border-bottom:1px solid var(--line); }
+  .tab { background:none; border:none; color:var(--mut); padding:9px 13px; cursor:pointer;
+         font-size:13.5px; border-bottom:2px solid transparent; }
+  .tab:hover { color:var(--fg); }
+  .tab.active { color:var(--fg); border-bottom-color:var(--accent); }
+  .tab .n { color:var(--mut); font-size:11.5px; margin-left:5px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; padding:12px 22px 0; }
+  .chip { background:var(--chip); border:1px solid transparent; color:var(--mut); padding:3px 10px;
+          border-radius:999px; cursor:pointer; font-size:12px; }
+  .chip:hover { color:var(--fg); }
+  .chip.active { color:var(--fg); border-color:var(--accent); background:#20304a; }
+  .chip .n { opacity:.6; margin-left:4px; font-size:11px; }
+  .filters { display:flex; flex-wrap:wrap; gap:14px; align-items:center; padding:12px 22px; color:var(--mut); }
+  .filters label { display:flex; gap:6px; align-items:center; font-size:12.5px; }
+  select, input[type=number] { background:var(--panel); color:var(--fg); border:1px solid var(--line);
+         border-radius:6px; padding:4px 7px; font-size:13px; }
+  input[type=number] { width:84px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--mut); font-weight:600; font-size:11.5px; text-transform:uppercase; letter-spacing:.03em; position:sticky; top:0; background:var(--bg); }
+  tbody tr { cursor:pointer; }
+  tbody tr:hover { background:#12151b; }
+  .reward { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .usd { color:var(--paid); font-weight:600; } .inr { color:var(--mut); font-size:12px; }
+  .none { color:var(--mut); }
+  .score { font-variant-numeric:tabular-nums; font-weight:700; font-size:15px; }
+  .score.hi { color:var(--s-hi); } .score.mid { color:var(--s-mid); } .score.lo { color:var(--s-lo); }
+  .score small { display:block; font-weight:400; font-size:10.5px; color:var(--mut); }
+  .effort { white-space:nowrap; font-size:12.5px; }
+  .diff-easy { color:var(--s-hi); } .diff-medium { color:var(--warn); } .diff-hard { color:#f85149; }
+  .tag { display:inline-block; font-size:10.5px; padding:1px 7px; border-radius:999px; background:var(--chip); color:var(--mut); margin:2px 3px 0 0; white-space:nowrap; }
+  .tag.sig { color:#a9c7ff; } .tag.dom { color:#7ee3a6; } .tag.paid { color:var(--paid); }
+  a.title { color:var(--fg); text-decoration:none; font-weight:500; } a.title:hover { color:var(--accent); }
+  .rowtitle { font-weight:500; }
+  .meta { color:var(--mut); font-size:11.5px; margin-top:3px; }
+  .dup { color:var(--warn); }
+  .badge { color:var(--mut); font-size:12px; }
+  .empty { padding:40px 22px; color:var(--mut); }
+  select.status { padding:3px 6px; font-size:12px; }
+  /* recommendations */
+  .buckets { padding:8px 22px 40px; }
+  .bucket { margin-top:22px; }
+  .bucket h2 { font-size:15px; margin:0 0 2px; }
+  .bucket .bdesc { color:var(--mut); font-size:12.5px; margin-bottom:8px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:10px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:9px; padding:11px 13px; cursor:pointer; }
+  .card:hover { border-color:var(--accent); }
+  .card .ct { font-weight:600; margin-bottom:4px; }
+  .card .cp { color:var(--mut); font-size:12px; margin-bottom:7px; }
+  .card .cmeta { display:flex; gap:10px; align-items:center; font-size:12px; color:var(--mut); }
+  /* detail panel */
+  #scrim { position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; z-index:10; }
+  #panel { position:fixed; top:0; right:0; height:100%; width:min(560px,94vw); background:var(--panel);
+           border-left:1px solid var(--line); overflow-y:auto; transform:translateX(100%);
+           transition:transform .18s ease; z-index:11; }
+  #panel.open { transform:translateX(0); }
+  .phead { padding:16px 20px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--panel); }
+  .pbody { padding:16px 20px 60px; }
+  .pclose { float:right; background:none; border:none; color:var(--mut); font-size:20px; cursor:pointer; line-height:1; }
+  .sec { margin:16px 0 0; }
+  .sec h3 { font-size:11.5px; text-transform:uppercase; letter-spacing:.04em; color:var(--mut); margin:0 0 5px; }
+  .ratings { display:grid; grid-template-columns:1fr 1fr; gap:5px 16px; }
+  .rt { display:flex; align-items:center; gap:8px; font-size:12.5px; }
+  .rt .lbl { width:96px; color:var(--mut); text-transform:capitalize; }
+  .bar { flex:1; height:6px; background:var(--chip); border-radius:3px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--accent); }
+  .kv { font-size:13px; margin:2px 0; } .kv b { color:var(--mut); font-weight:500; }
+  ul.feat { margin:4px 0 0; padding-left:18px; } ul.feat li { font-size:13px; margin:2px 0; }
+  .btnrow { display:flex; gap:8px; align-items:center; margin-top:6px; flex-wrap:wrap; }
+  .gobtn { background:var(--accent); color:#06122b; text-decoration:none; padding:6px 12px; border-radius:7px; font-weight:600; font-size:13px; }
+  .srcline { font-size:12px; color:var(--mut); margin:3px 0; }
+  .action { background:#14210f; border:1px solid #2b5a1f; color:#9be08a; padding:9px 12px; border-radius:8px; font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Market Radar</h1>
+  <div class="sub">What the market wants built — AI, automation, n8n, agents, cyber &amp; tools. Scored by value-per-effort, triaged by you.</div>
+</header>
+
+<div class="views">
+  <button class="viewbtn active" data-view="radar">Radar</button>
+  <button class="viewbtn" data-view="recs">Recommendations</button>
+</div>
+
+<div class="runbar">
+  <button class="runbtn primary" id="run-scan" title="Scrape every source, then analyze the new opportunities with the LLM">▶ Run full scan</button>
+  <button class="runbtn" id="run-scrape" title="Fetch fresh listings from all sources (no LLM)">Scrape only</button>
+  <button class="runbtn" id="run-analyze" title="Analyze new opportunities with the LLM and score them">Analyze only</button>
+  <button class="runbtn" id="run-rescore" title="Recompute scores from existing analyses (no LLM, no fetch)">Rescore</button>
+  <!-- Scan limit: overrides SCAN_ITEM_CAP for this run only -->
+  <span class="runcap" title="Max items to store per scan (overrides SCAN_ITEM_CAP in .env for this run)">
+    Limit <input type="number" id="scan_limit" value="60" min="10" max="500" step="10" />
+  </span>
+  <!-- Source selector: choose which sources to scrape -->
+  <div class="src-wrap">
+    <button class="src-toggle" id="src-toggle" title="Choose which sources to scrape">Sources ▾</button>
+    <div class="src-pop" id="src-pop">
+      <label><input type="checkbox" class="src-cb" value="hackernews" checked /> Hacker News</label>
+      <label><input type="checkbox" class="src-cb" value="reddit" checked /> Reddit</label>
+      <label><input type="checkbox" class="src-cb" value="github" checked /> GitHub</label>
+      <label><input type="checkbox" class="src-cb" value="kaggle" checked /> Kaggle</label>
+    </div>
+  </div>
+  <span class="runstatus" id="runstatus"></span>
+</div>
+
+<!-- RADAR VIEW -->
+<div id="radar">
+  <nav class="tabs" id="tabs"></nav>
+  <div class="chips" id="domains"></div>
+  <div class="filters">
+    <label>Sort
+      <select id="sort">
+        <option value="score">Best score</option>
+        <option value="reward">Highest reward</option>
+        <option value="recency">Most recent</option>
+        <option value="effort">Least effort</option>
+      </select>
+    </label>
+    <label>Min score <input type="number" id="min_score" min="0" max="100" step="5" placeholder="any" /></label>
+    <label>Max hours <input type="number" id="max_hours" min="0" step="1" placeholder="any" /></label>
+    <label>Difficulty
+      <select id="difficulty">
+        <option value="">Any</option><option value="easy">Easy</option>
+        <option value="medium">Medium</option><option value="hard">Hard</option>
+      </select>
+    </label>
+    <label>Currency
+      <select id="currency"><option value="">All</option><option value="USD">$ only</option><option value="INR">₹ only</option></select>
+    </label>
+    <label>Status
+      <select id="status">
+        <option value="">Active</option><option value="new">New</option>
+        <option value="interested">Interested</option><option value="doing">Doing</option>
+        <option value="done">Done</option><option value="ignored">Ignored</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="show_hidden" /> Show hidden</label>
+  </div>
+  <div id="table"></div>
+</div>
+
+<!-- RECOMMENDATIONS VIEW -->
+<div id="recs" style="display:none"><div class="buckets" id="buckets"></div></div>
+
+<!-- DETAIL PANEL -->
+<div id="scrim"></div>
+<aside id="panel"><div id="panelinner"></div></aside>
+
+<script>
+const SIGNAL_TABS = [
+  ["", "All"], ["build_request", "Build Requests"], ["paid", "Paid"],
+  ["service_for_sale", "For Sale"], ["competition", "Competitions"],
+  ["open_source", "Open Source"], ["paid_bounty", "Bounties"],
+];
+const DOMAINS = ["ai","ml","rag","agents","automation","n8n","cybersecurity","devops","data","scripts","tools"];
+const STATUSES = ["new","interested","doing","done","ignored"];
+const RATING_KEYS = ["demand","monetization","buildability","learning","portfolio","reuse","complexity","confidence"];
+
+const state = { view:"radar", signal:"", domain:"", sort:"score",
+                min_score:"", max_hours:"", difficulty:"", currency:"", status:"", show_hidden:false };
+
+const esc = s => (s||"").replace(/[&<>"]/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+const g = id => document.getElementById(id);
+
+function money(usd, inr, amount, currency) {
+  if (usd == null && inr == null) {
+    // FX pricing unavailable (offline scan / unsupported currency) yet a reward was
+    // parsed — show it as-listed rather than a bare "—", so a real reward never reads
+    // as "no reward". The rewards floor keeps prose-noise numbers out of here entirely.
+    if (amount != null) return `<div class="reward">${esc(currency||"?")} ${(+amount).toLocaleString()}</div>`;
+    return '<span class="none">—</span>';
+  }
+  const u = usd == null ? "" : `<span class="usd">$${Math.round(usd).toLocaleString()}</span>`;
+  const i = inr == null ? "" : `<span class="inr">₹${Math.round(inr).toLocaleString()}</span>`;
+  return `<div class="reward">${u}${u&&i?"<br>":""}${i}</div>`;
+}
+function scoreCell(s) {
+  if (s == null) return '<span class="score lo">—<small>unscored</small></span>';
+  const cls = s >= 65 ? "hi" : s >= 40 ? "mid" : "lo";
+  return `<span class="score ${cls}">${s.toFixed(0)}</span>`;
+}
+function effortCell(hours, diff) {
+  const h = hours ? `${(+hours).toFixed(hours<10?1:0)}h` : "—";
+  const d = diff ? ` <span class="diff-${diff}">${diff}</span>` : "";
+  return `<span class="effort">${h}${d}</span>`;
+}
+function tags(sigs, doms) {
+  const s = (sigs||[]).map(x => `<span class="tag sig ${x.includes('paid')?'paid':''}">${esc(x.replace(/_/g,' '))}</span>`).join("");
+  const d = (doms||[]).map(x => `<span class="tag dom">${esc(x)}</span>`).join("");
+  return s + d;
+}
+
+// ── data loads ─────────────────────────────────────────────────────────────
+async function loadRadar() {
+  const p = new URLSearchParams();
+  if (state.signal) p.set("signal", state.signal);
+  if (state.domain) p.set("domain", state.domain);
+  if (state.sort) p.set("sort", state.sort);
+  if (state.min_score) p.set("min_score", state.min_score);
+  if (state.max_hours) p.set("max_hours", state.max_hours);
+  if (state.difficulty) p.set("difficulty", state.difficulty);
+  if (state.currency) p.set("currency", state.currency);
+  if (state.status) p.set("status", state.status);
+  if (state.show_hidden) p.set("show_hidden", "true");
+  const data = await (await fetch("/api/items?" + p.toString())).json();
+  renderTabs(data.signals); renderDomains(data.domains); renderTable(data.items);
+}
+
+function renderTabs(counts) {
+  g("tabs").innerHTML = SIGNAL_TABS.map(([slug, label]) => {
+    const n = slug === "" ? (counts.all||0) : (counts[slug]||0);
+    return `<button class="tab ${slug===state.signal?'active':''}" data-sig="${slug}">${label}<span class="n">${n}</span></button>`;
+  }).join("");
+  document.querySelectorAll(".tab").forEach(b => b.onclick = () => { state.signal=b.dataset.sig; loadRadar(); });
+}
+function renderDomains(counts) {
+  g("domains").innerHTML = DOMAINS.filter(d => counts[d]).map(d =>
+    `<span class="chip ${d===state.domain?'active':''}" data-dom="${d}">${d}<span class="n">${counts[d]}</span></span>`).join("")
+    || '<span class="none" style="font-size:12px">No domain tags yet</span>';
+  document.querySelectorAll(".chip").forEach(c => c.onclick = () => {
+    state.domain = state.domain === c.dataset.dom ? "" : c.dataset.dom; loadRadar();
+  });
+}
+function renderTable(items) {
+  if (!items.length) {
+    g("table").innerHTML = '<div class="empty">No opportunities match — loosen the filters, or hit <b>▶ Run full scan</b> above to fetch and analyze fresh listings.</div>';
+    return;
+  }
+  const rows = items.map(it => {
+    const opts = STATUSES.map(s => `<option value="${s}" ${s===it.personal_status?"selected":""}>${s}</option>`).join("");
+    const closed = it.listing_status==="closed" ? ' <span class="dup">· closed</span>' : "";
+    const dup = it.possible_duplicate_of ? ` <span class="dup">⚠ also seen</span>` : "";
+    const src = it.source_count>1 ? ` <span class="badge">×${it.source_count} sources</span>` : "";
+    const date = (it.posted_date || it.last_seen_at || "").slice(0,10);
+    return `<tr data-id="${it.id}">
+      <td>${scoreCell(it.opportunity_score)}</td>
+      <td>${money(it.reward_usd, it.reward_inr, it.reward_amount, it.reward_currency)}</td>
+      <td>${effortCell(it.est_hours, it.difficulty)}</td>
+      <td><span class="rowtitle">${esc(it.title)}</span>${src}${dup}${closed}
+          <div>${tags(it.signals, it.domains)}</div>
+          <div class="meta">${it.problem ? esc(it.problem) : date}</div></td>
+      <td><select class="status" data-id="${it.id}" onclick="event.stopPropagation()">${opts}</select></td>
+    </tr>`;
+  }).join("");
+  g("table").innerHTML = `<table><thead><tr>
+      <th>Score</th><th>Reward</th><th>Effort</th><th>Opportunity</th><th>Status</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+  document.querySelectorAll("#table tbody tr").forEach(tr =>
+    tr.onclick = () => openDetail(tr.dataset.id));
+  document.querySelectorAll("select.status").forEach(sel =>
+    sel.onchange = async () => { await setStatus(sel.dataset.id, sel.value); loadRadar(); });
+}
+
+async function loadRecs() {
+  const data = await (await fetch("/api/recommendations?per_bucket=6")).json();
+  const buckets = data.buckets || [];
+  if (!buckets.length) {
+    g("buckets").innerHTML = '<div class="empty">No analyzed opportunities yet. Make sure <code>LLM_PROVIDER</code> + an API key are set in <code>.env</code>, then hit <b>▶ Run full scan</b> (or <b>Analyze only</b>) above.</div>';
+    return;
+  }
+  g("buckets").innerHTML = buckets.map(b => `
+    <div class="bucket"><h2>${esc(b.title)}</h2><div class="bdesc">${esc(b.description)}</div>
+      <div class="cards">${b.items.map(card).join("")}</div></div>`).join("");
+  document.querySelectorAll(".card").forEach(c => c.onclick = () => openDetail(c.dataset.id));
+}
+function card(it) {
+  const reward = it.reward_amount ? `${it.reward_currency||"?"} ${(+it.reward_amount).toLocaleString()}` : "";
+  return `<div class="card" data-id="${it.id}">
+    <div class="ct">${esc(it.title)}</div>
+    <div class="cp">${esc(it.problem||"")}</div>
+    <div class="cmeta">${scoreCell(it.opportunity_score)} · ${effortCell(it.est_hours,it.difficulty)}${reward?" · "+reward:""}</div>
+  </div>`;
+}
+
+// ── detail panel ─────────────────────────────────────────────────────────────
+async function openDetail(id) {
+  g("scrim").style.display = "block";
+  g("panel").classList.add("open");
+  g("panelinner").innerHTML = '<div class="pbody">Loading…</div>';
+  const d = await (await fetch("/api/items/" + id)).json();
+  g("panelinner").innerHTML = renderDetail(d);
+  const sel = g("panelinner").querySelector("select.status");
+  if (sel) sel.onchange = async () => { await setStatus(id, sel.value); refresh(); };
+}
+function closeDetail() { g("scrim").style.display="none"; g("panel").classList.remove("open"); }
+
+function suggestAction(it, a) {
+  if (!a) return "Not analyzed yet — hit <b>Analyze only</b> above (needs an API key) to score this.";
+  const h = it.est_hours || a.est_hours;
+  if (h && h <= 5) return "⚡ Quick win — small enough to build in a sitting. Strong candidate to start now.";
+  if ((it.opportunity_score||0) >= 65) return "🎯 High-value — worth prioritizing for a portfolio-grade build.";
+  if (h && h <= 10) return "A short build with real upside — good next project.";
+  return "Solid opportunity — scope an MVP and validate demand before going deep.";
+}
+function renderDetail(d) {
+  const it = d.item, a = d.analysis;
+  const opts = STATUSES.map(s => `<option value="${s}" ${s===it.personal_status?"selected":""}>${s}</option>`).join("");
+  const stack = a && a.suggested_stack && a.suggested_stack.length
+    ? a.suggested_stack.map(t => `<span class="tag dom">${esc(t)}</span>`).join("") : "";
+  const feats = a && a.key_features && a.key_features.length
+    ? `<ul class="feat">${a.key_features.map(f=>`<li>${esc(f)}</li>`).join("")}</ul>` : "";
+  const ratings = a && a.ratings ? `<div class="ratings">${RATING_KEYS.filter(k=>a.ratings[k]).map(k=>`
+      <div class="rt"><span class="lbl">${k}</span><span class="bar"><i style="width:${(a.ratings[k]/5*100)}%"></i></span><span>${a.ratings[k]}</span></div>`).join("")}</div>` : "";
+  const bd = a && a.score_breakdown ? Object.entries(a.score_breakdown)
+      .map(([k,v]) => `<span class="tag">${k.replace(/_/g,' ')}: ${v}</span>`).join("") : "";
+  const sources = d.sources.map(s => `<div class="srcline">• <b>${esc(s.source_name)}</b> — ${esc(s.raw_reward_text||"no price stated")} · <a class="title" href="${esc(s.source_url)}" target="_blank" rel="noopener">link ↗</a></div>`).join("");
+  const sibs = d.siblings.length
+    ? `<div class="sec"><h3>Also seen elsewhere (${d.siblings.length}) — supporting evidence</h3>${d.siblings.map(s=>`<div class="srcline">• ${esc(s.title)}</div>`).join("")}</div>` : "";
+
+  return `<div class="phead">
+      <button class="pclose" onclick="closeDetail()">×</button>
+      <div style="font-weight:600;font-size:16px">${esc(it.title)}</div>
+      <div class="meta">${scoreCell(it.opportunity_score)} &nbsp; ${effortCell(it.est_hours,it.difficulty)} &nbsp; ${money(it.reward_usd,it.reward_inr,it.reward_amount,it.reward_currency)}</div>
+      <div style="margin-top:6px">${tags(it.signals, it.domains)}</div>
+    </div>
+    <div class="pbody">
+      <div class="sec"><div class="action">${suggestAction(it,a)}</div></div>
+      <div class="sec"><div class="btnrow">
+        <a class="gobtn" href="${esc(it.canonical_url)}" target="_blank" rel="noopener">Open original ↗</a>
+        <select class="status">${opts}</select>
+      </div></div>
+      ${a ? `
+        <div class="sec"><h3>What to build</h3><div>${esc(a.what_to_build||a.problem||"")}</div></div>
+        ${a.problem && a.problem!==a.what_to_build ? `<div class="sec"><h3>Problem</h3><div>${esc(a.problem)}</div></div>`:""}
+        ${a.target_user ? `<div class="sec"><h3>Target user</h3><div>${esc(a.target_user)}</div></div>`:""}
+        ${stack ? `<div class="sec"><h3>Suggested stack</h3><div>${stack}</div></div>`:""}
+        ${a.implementation_approach ? `<div class="sec"><h3>Approach</h3><div>${esc(a.implementation_approach)}</div></div>`:""}
+        ${feats ? `<div class="sec"><h3>Key features</h3>${feats}</div>`:""}
+        ${ratings ? `<div class="sec"><h3>Ratings</h3>${ratings}</div>`:""}
+        ${bd ? `<div class="sec"><h3>Score breakdown</h3><div>${bd}</div></div>`:""}
+        ${a.notes ? `<div class="sec"><h3>Notes</h3><div class="meta">${esc(a.notes)}</div></div>`:""}
+      ` : `<div class="sec meta">This opportunity hasn't been analyzed by the LLM yet. Hit
+           <b>Analyze only</b> at the top (with a provider + key set in <code>.env</code>) to generate the build spec, effort estimate and score.</div>`}
+      ${sources ? `<div class="sec"><h3>Market evidence — original listings</h3>${sources}</div>`:""}
+      ${sibs}
+    </div>`;
+}
+
+async function setStatus(id, status) {
+  await fetch(`/api/items/${id}/status`, {
+    method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({status}) });
+}
+function refresh() { state.view==="radar" ? loadRadar() : loadRecs(); }
+
+// ── wiring ─────────────────────────────────────────────────────────────────
+document.querySelectorAll(".viewbtn").forEach(b => b.onclick = () => {
+  state.view = b.dataset.view;
+  document.querySelectorAll(".viewbtn").forEach(x => x.classList.toggle("active", x===b));
+  g("radar").style.display = state.view==="radar" ? "" : "none";
+  g("recs").style.display  = state.view==="recs"  ? "" : "none";
+  refresh();
+});
+g("sort").onchange       = e => { state.sort = e.target.value; loadRadar(); };
+g("min_score").oninput   = e => { state.min_score = e.target.value; loadRadar(); };
+g("max_hours").oninput   = e => { state.max_hours = e.target.value; loadRadar(); };
+g("difficulty").onchange = e => { state.difficulty = e.target.value; loadRadar(); };
+g("currency").onchange   = e => { state.currency = e.target.value; loadRadar(); };
+g("status").onchange     = e => { state.status = e.target.value; loadRadar(); };
+g("show_hidden").onchange = e => { state.show_hidden = e.target.checked; loadRadar(); };
+g("scrim").onclick = closeDetail;
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeDetail(); });
+
+// ── run controls: scrape / analyze / rescore, driven from the page ───────────
+// POST /api/run kicks off a background run on the server; we then poll
+// /api/run/status until it finishes and reload the view so fresh results show.
+let runTimer = null, runWatching = false;
+const RUN_LABELS = { scrape:"Scraping sources", analyze:"Analyzing with the LLM", rescore:"Scoring" };
+
+function setRunning(on) {
+  ["run-scan","run-scrape","run-analyze","run-rescore"].forEach(id => g(id).disabled = on);
+}
+function renderRun(st) {
+  const el = g("runstatus"); el.className = "runstatus";
+  if (st.running) {
+    setRunning(true);
+    const step = RUN_LABELS[st.step] || st.step || "Working";
+    const last = st.log && st.log.length ? st.log[st.log.length - 1] : "";
+    el.innerHTML = `<span class="spin"></span> ${esc(step)}… <span class="runlog">${esc(last)}</span>`;
+  } else {
+    setRunning(false);
+    if (st.error) { el.classList.add("err"); el.textContent = "✕ " + st.error; }
+    else if (st.log && st.log.length) {
+      el.classList.add("ok");
+      el.innerHTML = `✓ Done — <span class="runlog">${esc(st.log[st.log.length - 1])}</span>`;
+    } else el.textContent = "";
+  }
+}
+async function pollRun() {
+  let st;
+  try { st = await (await fetch("/api/run/status")).json(); } catch { return; }
+  renderRun(st);
+  if (st.running) {
+    runWatching = true;
+    if (!runTimer) runTimer = setInterval(pollRun, 1500);
+  } else {
+    if (runTimer) { clearInterval(runTimer); runTimer = null; }
+    if (runWatching) { runWatching = false; refresh(); }  // pull in what the run just wrote
+  }
+}
+async function runJob(steps) {
+  const el = g("runstatus"); el.className = "runstatus";
+  el.innerHTML = '<span class="spin"></span> Starting…';
+  setRunning(true);
+  // Read scan limit and source selection from the new UI controls.
+  // scan_limit: null means "use .env default"; a number overrides SCAN_ITEM_CAP for this run.
+  const limitVal = parseInt(g("scan_limit").value, 10);
+  const scan_limit = (isNaN(limitVal) || limitVal <= 0) ? null : limitVal;
+  // sources: null = all (backend default); array = explicit subset chosen by checkboxes.
+  const sources = getCheckedSources();
+  // Only pass sources and scan_limit for scrape-including runs; analyze/rescore ignore them.
+  const hasScrape = steps.includes("scrape");
+  const body = { steps, ...(hasScrape && scan_limit ? { scan_limit } : {}),
+                          ...(hasScrape && sources ? { sources } : {}) };
+  let res;
+  try {
+    res = await fetch("/api/run", { method:"POST", headers:{"Content-Type":"application/json"},
+                                    body:JSON.stringify(body) });
+  } catch { el.classList.add("err"); el.textContent = "✕ Could not reach the server"; setRunning(false); return; }
+  if (res.ok || res.status === 409) { runWatching = true; pollRun(); return; }  // 409 = already running; attach to it
+  let msg = "start failed";
+  try { msg = (await res.json()).detail || msg; } catch {}
+  el.classList.add("err"); el.textContent = "✕ " + msg; setRunning(false);
+}
+// Source-popover toggle
+g("src-toggle").onclick = e => { e.stopPropagation(); g("src-pop").classList.toggle("open"); };
+document.addEventListener("click", () => g("src-pop").classList.remove("open"));
+
+function getCheckedSources() {
+  const checked = [...document.querySelectorAll(".src-cb:checked")].map(cb => cb.value);
+  // If all 4 checked, pass null so the backend uses its full default list (includes future sources).
+  // If a subset is checked, send that subset explicitly.
+  const all = [...document.querySelectorAll(".src-cb")].map(cb => cb.value);
+  return checked.length === all.length ? null : checked;
+}
+
+g("run-scan").onclick    = () => runJob(["scrape", "analyze"]);
+g("run-scrape").onclick  = () => runJob(["scrape"]);
+g("run-analyze").onclick = () => runJob(["analyze"]);
+g("run-rescore").onclick = () => runJob(["rescore"]);
+
+loadRadar();
+pollRun();  // sync to any run already in progress (e.g. started before a reload)
+</script>
+</body>
+</html>
