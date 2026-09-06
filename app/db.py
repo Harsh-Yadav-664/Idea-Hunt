@@ -31,11 +31,19 @@ CREATE TABLE IF NOT EXISTS items (
     canonical_url         TEXT    NOT NULL UNIQUE,
     title                 TEXT    NOT NULL,
     category              TEXT    NOT NULL,
+    section               TEXT    NOT NULL DEFAULT 'ideas',  -- top-level tab: ideas / competitions / jobs (Wave 4)
+    source_category       TEXT,                          -- the source's own default_category (revert target if AI demotes a paid-bounty)
     reward_amount         REAL,
     reward_currency       TEXT,
     reward_rank           INTEGER NOT NULL DEFAULT 0,   -- reliability of the stored reward's source
     reward_usd            REAL,
     reward_inr            REAL,
+    valuation_amount      REAL,                          -- reference/historical figure (sold for $X, ARR $Xk)
+    valuation_currency    TEXT,
+    est_earning_low       REAL,                          -- AI estimate of realistic solo-builder earnings (Wave 3)
+    est_earning_high      REAL,
+    earning_currency      TEXT,
+    earning_model         TEXT,                          -- one_off / recurring / productizable (Wave 3)
     description           TEXT,
     raw_tags              TEXT,                          -- JSON array of source tags/labels
     signals               TEXT,                          -- JSON array of market signals (scope §6)
@@ -45,6 +53,7 @@ CREATE TABLE IF NOT EXISTS items (
     opportunity_score     REAL,                          -- overall ROI score (Phase 9)
     est_hours             REAL,                          -- estimated build time (Phase 8/9)
     difficulty            TEXT,                          -- easy / medium / hard (Phase 8/9)
+    build_type            TEXT,                          -- LLM-inferred build type (n8n-workflow, python-script, …)
     analysis_json         TEXT,                          -- full LLM analysis blob (Phase 8)
     analyzed_at           TEXT,                          -- when analysis last ran (Phase 8)
     posted_date           TEXT,
@@ -87,6 +96,21 @@ CREATE TABLE IF NOT EXISTS fx_rates (
 );
 """
 
+# Wave 7 profile: the single résumé/preferences row the Jobs tab matches against. CHECK(id=1)
+# makes it a singleton — one user, one profile — so save_profile is a plain upsert on id=1 and
+# get_profile never has to disambiguate. Asked for ONCE in the GUI, editable anytime, never
+# per-scan (the whole point of storing it). Empty/absent → jobmatch runs eligibility-only.
+PROFILE_DDL = """
+CREATE TABLE IF NOT EXISTS profile (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    resume_text    TEXT,
+    grad_year      INTEGER,
+    work_mode_pref TEXT,   -- remote / hybrid / onsite / any (default 'remote-preferred')
+    locations      TEXT,   -- comma list the user targets (default 'India, Remote')
+    updated_at     TEXT
+);
+"""
+
 INDEXES_DDL = [
     "CREATE INDEX IF NOT EXISTS idx_item_sources_item ON item_sources(item_id);",
     "CREATE INDEX IF NOT EXISTS idx_items_category ON items(category);",
@@ -110,6 +134,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
     conn.execute(ITEMS_DDL)
     conn.execute(ITEM_SOURCES_DDL)
     conn.execute(FX_RATES_DDL)
+    conn.execute(PROFILE_DDL)
     for stmt in INDEXES_DDL:
         conn.execute(stmt)
     _migrate(conn)
@@ -124,13 +149,115 @@ def _migrate(conn: sqlite3.Connection) -> None:
 
     # Re-scope Phase 1: the opportunity model — multiple signals/domains/techs per item,
     # plus room for the later LLM analysis/scoring columns. All nullable, additive.
+    section_added = "section" not in cols
+    is_opportunity_added = "is_opportunity" not in cols
+    is_noise_added = "is_noise" not in cols
     for name, decl in (
         ("signals", "TEXT"), ("domains", "TEXT"), ("technologies", "TEXT"), ("problem", "TEXT"),
         ("opportunity_score", "REAL"), ("est_hours", "REAL"), ("difficulty", "TEXT"),
         ("analysis_json", "TEXT"), ("analyzed_at", "TEXT"),
+        # Wave 2 columns (2026-08): valuation split + LLM build-type tag
+        ("valuation_amount", "REAL"), ("valuation_currency", "TEXT"),
+        ("build_type", "TEXT"),
+        # Wave 3 columns (2026-08): source_category (revert target when AI demotes a
+        # wrongly-green paid-bounty) + the AI's realistic-earning estimate.
+        ("source_category", "TEXT"),
+        ("est_earning_low", "REAL"), ("est_earning_high", "REAL"),
+        ("earning_currency", "TEXT"), ("earning_model", "TEXT"),
+        # Wave 4 column (2026-08): top-level section (ideas / competitions / jobs). A constant
+        # DEFAULT keeps the ADD COLUMN valid on existing rows; new rows are stamped at ingest.
+        ("section", "TEXT NOT NULL DEFAULT 'ideas'"),
+        # Wave 5 column (2026-08): the AI's keep/reject verdict, lifted out of analysis_json to a
+        # real column so the feed can hide rejects with a plain WHERE (1 = keep, 0 = reject,
+        # NULL = not yet analyzed). Hidden-by-default in list_items unless show_hidden.
+        ("is_opportunity", "INTEGER"),
+        # Wave 6 column (2026-08): deterministic noise verdict (1 = junk, 0/NULL = keep). This is
+        # now the feed's visibility gate — NEW noise is dropped at ingest (never stored, so new
+        # rows stay NULL), and this column exists to retro-flag the already-stored legacy junk
+        # (bug reports / docs / discussion) so the feed hides it without a re-scrape.
+        ("is_noise", "INTEGER"),
+        # Wave 7 columns (2026-08): the Jobs tab. Jobs are a parallel pipeline — their own ingest
+        # branch, résumé matcher, and feed — so these are all nullable and only ever set on
+        # section='jobs' rows. Four are SOURCE-KNOWN (filled at ingest by the job source, shown even
+        # with no LLM key); the rest are written by jobmatch.py from the résumé match. Eligibility
+        # REUSES `is_opportunity` (1=eligible for a 2027 new-grad / 0=not), and salary/stipend RIDES
+        # valuation_amount/currency — no new columns for either. Ranked by match_score, never the
+        # Ideas opportunity_score (jobs are excluded from analyzed_items → scoring/recommend).
+        ("company", "TEXT"),                       # source-known: hiring company / org
+        ("location", "TEXT"),                      # source-known: posting location string
+        ("work_mode", "TEXT"),                     # source-known (matcher may refine): remote/hybrid/onsite
+        ("application_deadline", "TEXT"),          # source-known (matcher may parse): ISO close date
+        ("role_type", "TEXT"),                     # matcher: internship / new-grad / full-time
+        ("experience_required_years", "REAL"),     # matcher: 0 = new-grad-friendly
+        ("company_tier", "TEXT"),                  # matcher: big / mid / small / startup
+        ("match_tier", "TEXT"),                    # matcher: strong / good / medium / weak
+        ("match_score", "REAL"),                   # matcher: 0–100, résumé-weighted (the jobs sort key)
     ):
         if name not in cols:
             conn.execute(f"ALTER TABLE items ADD COLUMN {name} {decl}")
+
+    # Wave 5: backfill is_opportunity for rows analyzed before the column existed, reading the
+    # verdict from the stored blob. Done in Python (not json_extract) so a legacy row with a
+    # malformed blob degrades to "keep" instead of raising mid-migration. Absent verdict → keep,
+    # matching the pre-Wave-5 coercion default, so no previously-visible item silently vanishes.
+    if is_opportunity_added:
+        for row in conn.execute(
+            "SELECT id, analysis_json FROM items WHERE analysis_json IS NOT NULL"
+        ).fetchall():
+            try:
+                blob = json.loads(row["analysis_json"])
+                keep = 0 if blob.get("is_opportunity", True) is False else 1
+            except (TypeError, ValueError):
+                keep = 1
+            conn.execute("UPDATE items SET is_opportunity = ? WHERE id = ?", (keep, row["id"]))
+
+    # Wave 6: backfill is_noise by running the deterministic detector over every already-stored
+    # row's title + signals (new noise is dropped at ingest, so this only ever touches legacy rows).
+    # source_name comes from item_sources, preferring a 'github' source when the item has one so the
+    # GitHub-only issue-tracker patterns fire on merged rows too. classify imports only .models, so
+    # this local import is cycle-free.
+    if is_noise_added:
+        from .classify import is_noise
+
+        for row in conn.execute(
+            """
+            SELECT i.id, i.title, i.signals,
+                   (SELECT s.source_name FROM item_sources s
+                     WHERE s.item_id = i.id
+                     ORDER BY (s.source_name = 'github') DESC, s.fetched_at
+                     LIMIT 1) AS source_name
+              FROM items i
+            """
+        ).fetchall():
+            try:
+                sigs = json.loads(row["signals"]) if row["signals"] else []
+            except (TypeError, ValueError):
+                sigs = []
+            flag = 1 if is_noise(row["title"], sigs, row["source_name"] or "") else 0
+            conn.execute("UPDATE items SET is_noise = ? WHERE id = ?", (flag, row["id"]))
+
+    # Wave 4: backfill `section` for rows that predate the column, keyed off the source that
+    # fed them (competitions = devpost/kaggle, jobs = remotive) — everything else stays 'ideas'.
+    # The `paid-bounty` category promotion hides cash-prize hackathons under `category`, which is
+    # exactly why section is a separate axis: a promoted Devpost row still backfills to competitions.
+    if section_added:
+        conn.execute(
+            "UPDATE items SET section = 'competitions' WHERE id IN "
+            "(SELECT item_id FROM item_sources WHERE source_name IN ('devpost', 'kaggle'))"
+        )
+        conn.execute(
+            "UPDATE items SET section = 'jobs' WHERE id IN "
+            "(SELECT item_id FROM item_sources WHERE source_name = 'remotive')"
+        )
+
+    # Backfill source_category for rows that predate the column: the current category IS the
+    # source default for everything except paid-bounty (which was derived from a reward, so its
+    # origin is unknown — left NULL, and save_analysis simply won't revert those legacy rows).
+    conn.execute(
+        "UPDATE items SET source_category = category "
+        "WHERE source_category IS NULL AND category != ?",
+        (PAID_BOUNTY,),
+    )
 
     # Phase 1 stored raw html_urls; Phase 2's identity is the normalized form. Rewrite any
     # rows that differ so re-scrapes match the existing row instead of inserting a duplicate.
@@ -172,19 +299,23 @@ def insert_item(
     cur = conn.execute(
         """
         INSERT INTO items
-            (canonical_url, title, category, reward_amount, reward_currency, reward_rank,
-             reward_usd, reward_inr,
+            (canonical_url, title, category, section, source_category,
+             reward_amount, reward_currency, reward_rank,
+             reward_usd, reward_inr, valuation_amount, valuation_currency,
              description, raw_tags, signals, domains, technologies, problem,
+             company, location, work_mode, application_deadline,
              posted_date, first_seen_at, last_seen_at, possible_duplicate_of)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             canonical_url, item.title, resolve_category(item.default_category, item.reward_amount),
+            item.section, item.default_category,
             item.reward_amount, item.reward_currency, item.reward_rank if has_reward else 0,
-            item.reward_usd, item.reward_inr,
+            item.reward_usd, item.reward_inr, item.valuation_amount, item.valuation_currency,
             item.description, json.dumps(item.raw_tags or []),
             json.dumps(item.signals or []), json.dumps(item.domains or []),
             json.dumps(item.technologies or []), item.problem,
+            item.company, item.location, item.work_mode, item.application_deadline,
             item.posted_date, now, now, possible_duplicate_of,
         ),
     )
@@ -214,7 +345,14 @@ def merge_into_item(conn: sqlite3.Connection, existing: sqlite3.Row, item: RawIt
                SET title = ?, description = ?, raw_tags = ?, signals = ?, domains = ?,
                    technologies = ?, problem = ?, posted_date = ?, category = ?,
                    reward_amount = ?, reward_currency = ?, reward_rank = ?,
-                   reward_usd = ?, reward_inr = ?, last_seen_at = ?
+                   reward_usd = ?, reward_inr = ?,
+                   valuation_amount = COALESCE(?, valuation_amount),
+                   valuation_currency = COALESCE(?, valuation_currency),
+                   company = COALESCE(?, company),
+                   location = COALESCE(?, location),
+                   work_mode = COALESCE(?, work_mode),
+                   application_deadline = COALESCE(?, application_deadline),
+                   last_seen_at = ?
              WHERE id = ?
             """,
             (
@@ -223,7 +361,10 @@ def merge_into_item(conn: sqlite3.Connection, existing: sqlite3.Row, item: RawIt
                 json.dumps(item.technologies or []), item.problem,
                 item.posted_date, PAID_BOUNTY,
                 item.reward_amount, item.reward_currency, item.reward_rank,
-                item.reward_usd, item.reward_inr, now, existing["id"],
+                item.reward_usd, item.reward_inr,
+                item.valuation_amount, item.valuation_currency,
+                item.company, item.location, item.work_mode, item.application_deadline,
+                now, existing["id"],
             ),
         )
     else:
@@ -231,13 +372,23 @@ def merge_into_item(conn: sqlite3.Connection, existing: sqlite3.Row, item: RawIt
             """
             UPDATE items
                SET title = ?, description = ?, raw_tags = ?, signals = ?, domains = ?,
-                   technologies = ?, problem = ?, posted_date = ?, last_seen_at = ?
+                   technologies = ?, problem = ?, posted_date = ?,
+                   valuation_amount = COALESCE(?, valuation_amount),
+                   valuation_currency = COALESCE(?, valuation_currency),
+                   company = COALESCE(?, company),
+                   location = COALESCE(?, location),
+                   work_mode = COALESCE(?, work_mode),
+                   application_deadline = COALESCE(?, application_deadline),
+                   last_seen_at = ?
              WHERE id = ?
             """,
             (item.title, item.description, json.dumps(item.raw_tags or []),
              json.dumps(item.signals or []), json.dumps(item.domains or []),
              json.dumps(item.technologies or []), item.problem,
-             item.posted_date, now, existing["id"]),
+             item.posted_date,
+             item.valuation_amount, item.valuation_currency,
+             item.company, item.location, item.work_mode, item.application_deadline,
+             now, existing["id"]),
         )
 
 
@@ -302,6 +453,73 @@ def store_fx_rates(conn: sqlite3.Connection, day: str, rates: dict[str, tuple[fl
     )
 
 
+# ── Wave 7 profile: the résumé/prefs the Jobs matcher reads (single row) ──────────────
+
+# Defaults for a profile that's never been saved — a 2027 grad, remote-preferred, India/Remote.
+# get_profile returns these so jobmatch and the UI always have sane values before the first save.
+_PROFILE_DEFAULTS = {
+    "resume_text": "",
+    "grad_year": 2027,
+    "work_mode_pref": "remote-preferred",
+    "locations": "India, Remote",
+}
+
+
+def get_profile(conn: sqlite3.Connection) -> dict:
+    """The single résumé/preferences row as a dict, filled with defaults when unset or absent.
+
+    Never returns None — a brand-new DB yields the defaults (grad_year 2027, remote-preferred),
+    so callers (jobmatch, the /api/profile GET, the UI) don't special-case "no profile yet".
+    `has_resume` is a convenience flag the UI uses to show the "add your résumé" banner."""
+    row = conn.execute(
+        "SELECT resume_text, grad_year, work_mode_pref, locations, updated_at FROM profile WHERE id = 1"
+    ).fetchone()
+    prof = dict(_PROFILE_DEFAULTS)
+    prof["updated_at"] = None
+    if row is not None:
+        for k in ("resume_text", "grad_year", "work_mode_pref", "locations", "updated_at"):
+            if row[k] is not None:
+                prof[k] = row[k]
+    prof["has_resume"] = bool((prof.get("resume_text") or "").strip())
+    return prof
+
+
+def save_profile(
+    conn: sqlite3.Connection,
+    *,
+    resume_text: str | None = None,
+    grad_year: int | None = None,
+    work_mode_pref: str | None = None,
+    locations: str | None = None,
+) -> dict:
+    """Upsert the singleton profile row (id=1), touching only the fields supplied (None = leave as
+    is, so saving prefs alone never wipes the résumé, and vice-versa). Merges over current values
+    then writes the whole row, so the CHECK(id=1) singleton stays consistent. Caller commits;
+    returns the resulting profile via get_profile."""
+    current = get_profile(conn)
+    merged = {
+        "resume_text": resume_text if resume_text is not None else current["resume_text"],
+        "grad_year": grad_year if grad_year is not None else current["grad_year"],
+        "work_mode_pref": work_mode_pref if work_mode_pref is not None else current["work_mode_pref"],
+        "locations": locations if locations is not None else current["locations"],
+    }
+    conn.execute(
+        """
+        INSERT INTO profile (id, resume_text, grad_year, work_mode_pref, locations, updated_at)
+        VALUES (1, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+            resume_text = excluded.resume_text,
+            grad_year = excluded.grad_year,
+            work_mode_pref = excluded.work_mode_pref,
+            locations = excluded.locations,
+            updated_at = excluded.updated_at
+        """,
+        (merged["resume_text"], merged["grad_year"], merged["work_mode_pref"],
+         merged["locations"], now_iso()),
+    )
+    return get_profile(conn)
+
+
 # ── Phase 6: triage (§12), listing lifecycle (§13), and the UI read query ─────────
 
 # You set these (§12); the scraper never does. Default views hide the two "closed off"
@@ -309,14 +527,22 @@ def store_fx_rates(conn: sqlite3.Connection, day: str, rates: dict[str, tuple[fl
 VALID_PERSONAL_STATUS = ("new", "interested", "doing", "done", "ignored")
 _HIDDEN_PERSONAL = ("done", "ignored")
 
-# Market Radar sort orders (§14). "score" is the intelligence-first default the UI asks for;
-# under DESC, SQLite puts NULL scores last, so unanalyzed items sink below scored ones. "effort"
-# lists the shortest builds first while pushing unknown-effort (NULL) rows to the end.
+# Market Radar sort orders (§14). "radar" is the Wave 6 mixed-feed default: AI-approved
+# opportunities float to the top (highlighted tier), then everything orders by score/recency, so
+# the plain un-analyzed and LLM-rejected rows fill the limit below. (is_opportunity = 1) is
+# compared as a boolean, so both 0 (rejected) and NULL (un-analyzed) fall to the plain tier.
+# "score" is the intelligence-first alternative; under DESC, SQLite puts NULL scores last, so
+# unanalyzed items sink below scored ones. "effort" lists the shortest builds first while pushing
+# unknown-effort (NULL) rows to the end.
 _SORTS = {
+    "radar": "(i.is_opportunity = 1) DESC, COALESCE(i.opportunity_score, 0) DESC, i.last_seen_at DESC",
     "score": "i.opportunity_score DESC, i.reward_usd DESC, i.last_seen_at DESC",
     "reward": "i.reward_usd DESC, i.last_seen_at DESC",
     "recency": "i.last_seen_at DESC, i.opportunity_score DESC",
     "effort": "i.est_hours IS NULL, i.est_hours ASC, i.opportunity_score DESC",
+    # Wave 7 jobs sort: eligible (is_opportunity=1) first, then best résumé match, then recent.
+    # match_score/posted_date NULLs sink under DESC, so unrated jobs fall below rated ones.
+    "match": "(i.is_opportunity = 1) DESC, i.match_score DESC, i.posted_date DESC, i.last_seen_at DESC",
 }
 
 
@@ -334,7 +560,10 @@ def set_personal_status(conn: sqlite3.Connection, item_id: int, status: str) -> 
 
 # ── Phase 8 analysis: candidate selection + write-back (§15) ──────────────────────
 
-def items_needing_analysis(conn: sqlite3.Connection, *, force: bool = False) -> list[sqlite3.Row]:
+def items_needing_analysis(
+    conn: sqlite3.Connection, *, force: bool = False, section: str | None = None,
+    exclude_sections: tuple[str, ...] = (),
+) -> list[sqlite3.Row]:
     """Open listings the LLM layer may analyze, best-first, with the fields a prompt needs.
 
     Default returns only never-analyzed rows (`analyzed_at IS NULL`); `force=True` also
@@ -343,21 +572,36 @@ def items_needing_analysis(conn: sqlite3.Connection, *, force: bool = False) -> 
     so `analyze` can apply its relevance floor + per-run cap and still front-load the best.
     The final relevance gate lives in `analyze.py` (it reuses the classifier's formula over
     the stored signals/domains/tech), keeping the demand judgment out of raw popularity (§15).
-    """
+
+    `section` (ideas/competitions/jobs) scopes analysis to one section's freshly-scanned items,
+    so a section scan only spends tokens on the candidates it just fetched (Wave 4).
+
+    `exclude_sections` (Wave 7) drops whole sections regardless of `section` — the Ideas analyzer
+    passes `('jobs',)` so a plain `run_analysis(section=None)` (CLI `analyze`, no --section) never
+    feeds a job into the résumé-rejecting Ideas prompt. Jobs are matched by jobmatch.py instead."""
     where = ["i.listing_status = 'open'"]
+    params: list = []
     if not force:
         where.append("i.analyzed_at IS NULL")
+    if section and section != "all":
+        where.append("i.section = ?")
+        params.append(section)
+    for excl in exclude_sections:
+        where.append("i.section != ?")
+        params.append(excl)
     return conn.execute(
         f"""
         SELECT i.id, i.title, i.description, i.category,
                i.signals, i.domains, i.technologies,
                i.reward_amount, i.reward_currency, i.reward_usd,
+               i.valuation_amount, i.valuation_currency,
                i.posted_date, i.canonical_url, i.possible_duplicate_of,
                (SELECT COUNT(*) FROM item_sources s WHERE s.item_id = i.id) AS source_count
           FROM items i
          WHERE {' AND '.join(where)}
          ORDER BY i.reward_usd DESC, source_count DESC, i.last_seen_at DESC
         """,
+        params,
     ).fetchall()
 
 
@@ -368,31 +612,110 @@ def save_analysis(
     problem: str | None,
     est_hours: float | None,
     difficulty: str | None,
+    build_type: str | None = None,
     analysis_json: str,
     analyzed_at: str | None = None,
+    money: dict | None = None,
+    is_opportunity: bool | None = None,
 ) -> None:
     """Write the Phase 8 LLM result back onto an item. `analysis_json` is the full normalized
-    blob (incl. sub-ratings); `problem`/`est_hours`/`difficulty` are lifted to columns so the
-    UI can filter/sort on them without parsing JSON. `opportunity_score` is set separately by
-    the scoring stage, so a re-score never needs another LLM call. Caller commits."""
-    conn.execute(
-        """
-        UPDATE items
-           SET problem = ?, est_hours = ?, difficulty = ?, analysis_json = ?, analyzed_at = ?
-         WHERE id = ?
-        """,
-        (problem, est_hours, difficulty, analysis_json, analyzed_at or now_iso(), item_id),
-    )
+    blob (incl. sub-ratings); `problem`/`est_hours`/`difficulty`/`build_type` are lifted to
+    columns so the UI can filter/sort on them without parsing JSON. `opportunity_score` is set
+    separately by the scoring stage, so a re-score never needs another LLM call. Caller commits.
+
+    Wave 5 — `is_opportunity` (the AI's keep/reject verdict) is lifted to its own column so the
+    feed can hide rejects with a plain WHERE (see list_items). 1 = keep, 0 = reject; None leaves
+    the column untouched (the analyzer always supplies it, so a write always sets it).
+
+    Wave 3 — the AI is authoritative on money. When `money` is supplied (already priced to
+    USD/INR by the analyzer), this method reclassifies:
+      • AI confirms an *earnable* reward → set reward_* + reward_rank=2, category → paid-bounty.
+      • AI says *not earnable* → NULL the reward columns (killing any free-text false-green) and,
+        if we'd promoted the row to paid-bounty, revert category to its source_category.
+      • Observed *valuation* and the realistic *earning potential* are written in both cases.
+    Money never feeds scoring except through reward_usd, so this split is transparent to §9."""
+    sets = [
+        "problem = ?", "est_hours = ?", "difficulty = ?", "build_type = ?",
+        "analysis_json = ?", "analyzed_at = ?",
+    ]
+    params: list = [
+        problem, est_hours, difficulty, build_type, analysis_json, analyzed_at or now_iso(),
+    ]
+
+    if is_opportunity is not None:
+        sets.append("is_opportunity = ?")
+        params.append(1 if is_opportunity else 0)
+
+    if money is not None:
+        earnable = money.get("earnable") or {}
+        valuation = money.get("valuation") or {}
+        potential = money.get("potential") or {}
+
+        # Realistic earning potential — informational only, never scored (the demotivation fix).
+        sets += [
+            "est_earning_low = ?", "est_earning_high = ?",
+            "earning_currency = ?", "earning_model = ?",
+        ]
+        params += [
+            potential.get("low"), potential.get("high"),
+            potential.get("currency"), potential.get("model"),
+        ]
+
+        # Observed market valuation (grey) — set only when the AI actually identified one, so
+        # we never clobber a deterministic valuation the sources already parsed.
+        if valuation.get("amount") is not None:
+            sets += ["valuation_amount = ?", "valuation_currency = ?"]
+            params += [valuation.get("amount"), valuation.get("currency")]
+
+        if earnable.get("amount") is not None:
+            # AI-confirmed earnable → green, priced, paid-bounty. reward_rank=2 marks this as a
+            # trustworthy (model-verified) signal, on par with a structured prize field.
+            sets += [
+                "reward_amount = ?", "reward_currency = ?", "reward_usd = ?",
+                "reward_inr = ?", "reward_rank = 2", "category = ?",
+            ]
+            params += [
+                earnable.get("amount"), earnable.get("currency"),
+                earnable.get("usd"), earnable.get("inr"), PAID_BOUNTY,
+            ]
+        else:
+            # AI says not earnable → strip any (likely free-text-seeded) reward. If we'd promoted
+            # this row to paid-bounty, revert to the source's own category so it's binned right.
+            sets += [
+                "reward_amount = NULL", "reward_currency = NULL", "reward_usd = NULL",
+                "reward_inr = NULL", "reward_rank = 0",
+            ]
+            row = conn.execute(
+                "SELECT category, source_category FROM items WHERE id = ?", (item_id,)
+            ).fetchone()
+            if row is not None and row["category"] == PAID_BOUNTY and row["source_category"]:
+                sets.append("category = ?")
+                params.append(row["source_category"])
+
+    params.append(item_id)
+    conn.execute(f"UPDATE items SET {', '.join(sets)} WHERE id = ?", params)
 
 
 # ── Phase 9 scoring: read analyzed rows, write back the deterministic score ────────
 
-def analyzed_items(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+def analyzed_items(
+    conn: sqlite3.Connection, *, exclude_sections: tuple[str, ...] = ("jobs",)
+) -> list[sqlite3.Row]:
     """Every open, analyzed item with the fields scoring + recommendations need — the LLM
     sub-ratings (in `analysis_json`) plus the stored market signals scoring folds in
-    (reward, source corroboration, recency, effort). Ordered by current score, best-first."""
+    (reward, source corroboration, recency, effort). Ordered by current score, best-first.
+
+    Wave 7 — `exclude_sections` defaults to `('jobs',)` so `scoring.rescore()` and
+    `recommend.recommendations()` never see jobs: a job has no opportunity_score (it's ranked by
+    match_score), so letting it in would hand it a bogus default and surface it in build buckets.
+    Jobs are their own pipeline end-to-end; this is the single seam that keeps them out of Ideas."""
+    where = ["i.analysis_json IS NOT NULL", "i.listing_status = 'open'"]
+    params: list = []
+    for excl in exclude_sections:
+        where.append("i.section != ?")
+        params.append(excl)
     return conn.execute(
-        """
+        f"""
         SELECT i.id, i.title, i.canonical_url, i.category, i.problem,
                i.signals, i.domains, i.technologies,
                i.reward_amount, i.reward_currency, i.reward_usd, i.reward_inr,
@@ -400,9 +723,10 @@ def analyzed_items(conn: sqlite3.Connection) -> list[sqlite3.Row]:
                i.posted_date, i.last_seen_at, i.personal_status, i.possible_duplicate_of,
                (SELECT COUNT(*) FROM item_sources s WHERE s.item_id = i.id) AS source_count
           FROM items i
-         WHERE i.analysis_json IS NOT NULL AND i.listing_status = 'open'
+         WHERE {' AND '.join(where)}
          ORDER BY i.opportunity_score DESC, i.reward_usd DESC, i.last_seen_at DESC
         """,
+        params,
     ).fetchall()
 
 
@@ -421,31 +745,35 @@ def list_items(
     conn: sqlite3.Connection,
     *,
     category: str | None = None,
+    section: str | None = None,
     personal_status: str | None = None,
-    currency: str | None = None,   # 'USD' / 'INR' → filter by the raw reward currency (§11)
+    currency: str | None = None,
     min_usd: float | None = None,
     max_usd: float | None = None,
-    signal: str | None = None,     # market signal slug, matched in the signals JSON array (§6)
-    domain: str | None = None,     # domain slug, matched in the domains JSON array (§4)
-    min_score: float | None = None,   # opportunity_score floor (Phase 9)
-    max_hours: float | None = None,   # est_hours ceiling (Phase 8/9)
-    difficulty: str | None = None,    # easy / medium / hard
-    sort: str | None = None,          # score | reward | recency | effort (default: legacy reward)
+    signal: str | None = None,
+    domain: str | None = None,
+    min_score: float | None = None,
+    max_hours: float | None = None,
+    difficulty: str | None = None,
+    build_type: str | None = None,    # LLM-inferred build type filter (n8n-workflow, etc.)
+    sort: str | None = None,
     show_hidden: bool = False,
     limit: int = 200,
 ) -> list[sqlite3.Row]:
     """The read behind every UI tab (§14 step 5): filtered, and sorted by value.
 
     Default (show_hidden=False) hides done/ignored items and closed listings. The Market Radar
-    filters (signal/domain/min_score/max_hours/difficulty) are all optional and additive, so
-    the legacy calls keep working unchanged. `sort` selects the ordering; the default (None)
-    preserves the original `reward_usd DESC` value ordering — priced work first, NULLs last.
+    filters (signal/domain/min_score/max_hours/difficulty/build_type) are all optional and
+    additive, so the legacy calls keep working unchanged.
     """
     where = ["1=1"]
     params: list = []
     if category and category != "all":
         where.append("i.category = ?")
         params.append(category)
+    if section and section != "all":
+        where.append("i.section = ?")
+        params.append(section)
     if personal_status:
         where.append("i.personal_status = ?")
         params.append(personal_status)
@@ -454,6 +782,12 @@ def list_items(
         params.extend(_HIDDEN_PERSONAL)
     if not show_hidden:
         where.append("i.listing_status != 'closed'")
+        # Wave 6: the feed FILLS THE LIMIT — it shows every stored item that isn't deterministic
+        # noise (bug reports / docs / support / discussion, dropped at ingest and retro-flagged on
+        # legacy rows by classify.is_noise). The LLM verdict (is_opportunity) no longer gates
+        # visibility — it only drives the highlight tier and the "radar" sort. NULL is_noise (every
+        # newly-stored non-noise row) passes; show_hidden reveals the flagged legacy noise.
+        where.append("(i.is_noise IS NULL OR i.is_noise = 0)")
     if currency:
         where.append("i.reward_currency = ?")
         params.append(currency.upper())
@@ -463,8 +797,6 @@ def list_items(
     if max_usd is not None:
         where.append("i.reward_usd <= ?")
         params.append(max_usd)
-    # Signals/domains are JSON arrays of quoted slugs (e.g. ["build_request","paid"]); matching
-    # the quoted form '%"paid"%' keeps "paid" from also hitting "paid_bounty".
     if signal:
         where.append("i.signals LIKE ?")
         params.append(f'%"{signal}"%')
@@ -480,35 +812,46 @@ def list_items(
     if difficulty:
         where.append("i.difficulty = ?")
         params.append(difficulty)
+    if build_type:
+        where.append("i.build_type = ?")
+        params.append(build_type)
 
     params.append(limit)
     return conn.execute(
         f"""
-        SELECT i.id, i.category, i.signals, i.domains, i.technologies, i.problem,
+        SELECT i.id, i.category, i.section, i.signals, i.domains, i.technologies, i.problem,
                i.title, i.canonical_url,
                i.reward_amount, i.reward_currency, i.reward_usd, i.reward_inr,
-               i.opportunity_score, i.est_hours, i.difficulty, i.analyzed_at,
-               i.personal_status, i.listing_status, i.posted_date, i.last_seen_at,
-               i.possible_duplicate_of,
+               i.valuation_amount, i.valuation_currency,
+               i.est_earning_low, i.est_earning_high, i.earning_currency, i.earning_model,
+               i.opportunity_score, i.est_hours, i.difficulty, i.build_type,
+               i.is_opportunity, i.analyzed_at, i.personal_status, i.listing_status, i.posted_date,
+               i.last_seen_at, i.possible_duplicate_of,
                (SELECT COUNT(*) FROM item_sources s WHERE s.item_id = i.id) AS source_count
           FROM items i
          WHERE {' AND '.join(where)}
-         ORDER BY {_SORTS.get(sort or '', _SORTS['reward'])}
+         ORDER BY {_SORTS.get(sort or '', _SORTS['radar'])}
          LIMIT ?
         """,
         params,
     ).fetchall()
 
 
-def category_counts(conn: sqlite3.Connection, *, show_hidden: bool = False) -> dict[str, int]:
+def category_counts(conn: sqlite3.Connection, *, section: str | None = None,
+                    show_hidden: bool = False) -> dict[str, int]:
     """Per-category counts for the tab badges, plus an 'all' total. Respects the same
-    default hiding as list_items so a tab's number matches what you'd actually see."""
+    default hiding as list_items so a tab's number matches what you'd actually see. When a
+    `section` is given, counts are scoped to it (so the Ideas tab badges ignore competitions)."""
     where = ["1=1"]
     params: list = []
+    if section and section != "all":
+        where.append("section = ?")
+        params.append(section)
     if not show_hidden:
         where.append(f"personal_status NOT IN ({','.join('?' * len(_HIDDEN_PERSONAL))})")
         params.extend(_HIDDEN_PERSONAL)
         where.append("listing_status != 'closed'")
+        where.append("(is_noise IS NULL OR is_noise = 0)")  # Wave 6: badges count every non-noise item
     rows = conn.execute(
         f"SELECT category, COUNT(*) AS n FROM items WHERE {' AND '.join(where)} GROUP BY category",
         params,
@@ -518,24 +861,32 @@ def category_counts(conn: sqlite3.Connection, *, show_hidden: bool = False) -> d
     return counts
 
 
-def facet_counts(conn: sqlite3.Connection, *, show_hidden: bool = False) -> dict:
-    """Per-signal and per-domain item counts for the Market Radar tabs/chips, in one pass.
+def facet_counts(conn: sqlite3.Connection, *, section: str | None = None,
+                 show_hidden: bool = False) -> dict:
+    """Per-signal, per-domain, and per-build_type item counts for the Market Radar tabs/chips.
 
-    Signals/domains are JSON arrays and an item carries several, so these counts overlap by
-    design (they're viewpoints, not a partition). `signals['all']` is the distinct visible
-    total. Respects the same default hiding as list_items so a badge matches what you'd see."""
+    Signals/domains are JSON arrays and an item carries several, so those counts overlap by
+    design (they're viewpoints, not a partition). build_type is a single column. Respects the
+    same default hiding as list_items so a badge matches what you'd see. A `section`, when
+    given, scopes every facet to that section.
+    """
     where = ["1=1"]
     params: list = []
+    if section and section != "all":
+        where.append("section = ?")
+        params.append(section)
     if not show_hidden:
         where.append(f"personal_status NOT IN ({','.join('?' * len(_HIDDEN_PERSONAL))})")
         params.extend(_HIDDEN_PERSONAL)
         where.append("listing_status != 'closed'")
+        where.append("(is_noise IS NULL OR is_noise = 0)")  # Wave 6: facets count every non-noise item
     rows = conn.execute(
-        f"SELECT signals, domains FROM items WHERE {' AND '.join(where)}", params
+        f"SELECT signals, domains, build_type FROM items WHERE {' AND '.join(where)}", params
     ).fetchall()
 
     signals: dict[str, int] = {}
     domains: dict[str, int] = {}
+    build_types: dict[str, int] = {}
     total = 0
     for r in rows:
         total += 1
@@ -546,8 +897,192 @@ def facet_counts(conn: sqlite3.Connection, *, show_hidden: bool = False) -> dict
                 vals = []
             for v in vals:
                 acc[v] = acc.get(v, 0) + 1
+        bt = r["build_type"]
+        if bt:
+            build_types[bt] = build_types.get(bt, 0) + 1
     signals["all"] = total
-    return {"signals": signals, "domains": domains, "total": total}
+    return {"signals": signals, "domains": domains, "build_types": build_types, "total": total}
+
+
+# ── Wave 7 jobs: dedicated match + read path (parallel to analyze/list_items) ─────────
+
+def jobs_needing_match(
+    conn: sqlite3.Connection, *, force: bool = False, limit: int | None = None
+) -> list[sqlite3.Row]:
+    """Open job listings the résumé matcher may rate, recent-first, with the fields its prompt needs.
+
+    The Jobs counterpart to items_needing_analysis, but with NO relevance floor: a plain
+    "Software Engineer, New Grad" scores relevance 0 in the Ideas classifier and would never clear
+    that gate — yet it's exactly what this tool must rate. So jobs are selected purely on
+    section='jobs' + open + (unless force) not-yet-matched, newest first. `analyzed_at` doubles as
+    the "already matched" marker (jobmatch writes it), mirroring the Ideas analyzer."""
+    where = ["i.section = 'jobs'", "i.listing_status = 'open'"]
+    if not force:
+        where.append("i.analyzed_at IS NULL")
+    sql = f"""
+        SELECT i.id, i.title, i.description, i.company, i.location, i.work_mode,
+               i.posted_date, i.application_deadline, i.canonical_url
+          FROM items i
+         WHERE {' AND '.join(where)}
+         ORDER BY i.posted_date DESC, i.last_seen_at DESC
+    """
+    if limit is not None:
+        return conn.execute(sql + " LIMIT ?", (limit,)).fetchall()
+    return conn.execute(sql).fetchall()
+
+
+def save_jobmatch(
+    conn: sqlite3.Connection,
+    item_id: int,
+    *,
+    eligible: bool,
+    match_tier: str | None,
+    match_score: float | None,
+    role_type: str | None,
+    experience_required_years: float | None,
+    company_tier: str | None,
+    analysis_json: str,
+    work_mode: str | None = None,
+    application_deadline: str | None = None,
+    salary: dict | None = None,
+    analyzed_at: str | None = None,
+) -> None:
+    """Write the résumé-match result onto a job row. `eligible` REUSES is_opportunity (1/0) as the
+    Jobs visibility gate; `match_score` is the sort key; role_type / experience / company_tier /
+    match_tier are lifted to columns so the feed filters/sorts without parsing JSON. work_mode and
+    application_deadline are refined only when the matcher supplied them (COALESCE — never wipe a
+    source-known value). A salary/stipend the matcher extracts rides valuation_amount/currency (a
+    wage is never an earnable reward). Rich detail (matched_skills/skill_gaps/reason/timing_note)
+    stays in analysis_json. Caller commits."""
+    sets = [
+        "is_opportunity = ?", "match_tier = ?", "match_score = ?", "role_type = ?",
+        "experience_required_years = ?", "company_tier = ?",
+        "analysis_json = ?", "analyzed_at = ?",
+        "work_mode = COALESCE(?, work_mode)",
+        "application_deadline = COALESCE(?, application_deadline)",
+    ]
+    params: list = [
+        1 if eligible else 0, match_tier, match_score, role_type,
+        experience_required_years, company_tier,
+        analysis_json, analyzed_at or now_iso(),
+        work_mode, application_deadline,
+    ]
+    if salary and salary.get("amount") is not None:
+        sets += ["valuation_amount = ?", "valuation_currency = ?"]
+        params += [salary.get("amount"), salary.get("currency")]
+    params.append(item_id)
+    conn.execute(f"UPDATE items SET {', '.join(sets)} WHERE id = ?", params)
+
+
+def list_jobs(
+    conn: sqlite3.Connection,
+    *,
+    role_type: str | None = None,
+    work_mode: str | None = None,
+    match_tier: str | None = None,
+    company_tier: str | None = None,
+    eligible_only: bool = True,
+    include_expired: bool = False,
+    today: str | None = None,
+    limit: int = 200,
+) -> list[sqlite3.Row]:
+    """The read behind the Jobs feed — dedicated (NOT list_items), so the Ideas feed is untouched.
+
+    Always scoped to open section='jobs' rows. `eligible_only` (default) hides LLM-rejected jobs
+    (is_opportunity=0) while KEEPING not-yet-matched ones (NULL), so a fresh scan shows results
+    before the matcher finishes. Expired listings (application_deadline before `today`) are hidden
+    unless include_expired.
+
+    Ordering (the user's 'show all, rank India first' choice): eligible first, then India/remote-
+    workable roles ahead of foreign ones, then best résumé match, then recency. Foreign roles are
+    ranked DOWN, never hidden. The SQL returns rows already in match/recency order; a STABLE Python
+    sort by (eligible-first, location_rank) then lifts India/remote to the top while preserving that
+    match order within each group. location_rank is deterministic (reads the stored location/
+    work_mode), so it also ranks not-yet-matched rows correctly. The jobs table is small, so we
+    fetch under a safety cap and slice to `limit` after re-ranking (SQL-only LIMIT would truncate
+    India rows with lower match scores before the India-first lift)."""
+    from .sources._jobutil import location_rank  # lazy: avoid any import-time cycle via app.sources
+
+    where = ["i.section = 'jobs'", "i.listing_status != 'closed'"]
+    params: list = []
+    if eligible_only:
+        where.append("(i.is_opportunity IS NULL OR i.is_opportunity = 1)")
+    if not include_expired:
+        where.append("(i.application_deadline IS NULL OR i.application_deadline >= ?)")
+        params.append(today or now_iso()[:10])
+    for col, val in (("role_type", role_type), ("work_mode", work_mode),
+                     ("match_tier", match_tier), ("company_tier", company_tier)):
+        if val:
+            where.append(f"i.{col} = ?")
+            params.append(val)
+    params.append(max(limit, 2000))  # safety cap on the fetch; re-rank + slice to `limit` below
+    rows = conn.execute(
+        f"""
+        SELECT i.id, i.section, i.title, i.canonical_url, i.description,
+               i.company, i.location, i.work_mode, i.role_type,
+               i.experience_required_years, i.company_tier,
+               i.match_tier, i.match_score, i.is_opportunity,
+               i.valuation_amount, i.valuation_currency,
+               i.application_deadline, i.posted_date, i.analyzed_at,
+               i.personal_status, i.listing_status, i.last_seen_at,
+               i.analysis_json
+          FROM items i
+         WHERE {' AND '.join(where)}
+         ORDER BY {_SORTS['match']}
+         LIMIT ?
+        """,
+        params,
+    ).fetchall()
+
+    # Stable re-rank: eligible (is_opportunity=1) first, then India/remote (location_rank 0) ahead
+    # of foreign (1). sorted() is stable, so the SQL's match_score/posted order survives within each
+    # group — we only lift India/remote up, we don't disturb the match ordering.
+    rows = sorted(
+        rows,
+        key=lambda r: (0 if r["is_opportunity"] == 1 else 1,
+                       location_rank(r["location"], r["work_mode"])),
+    )
+    return rows[:limit]
+
+
+def job_facets(conn: sqlite3.Connection, *, include_expired: bool = False,
+               today: str | None = None) -> dict:
+    """Counts for the Jobs filter chips: per role_type / work_mode / match_tier / company_tier,
+    plus eligible/ineligible/unrated tallies (for the 'eligible only' toggle) and a total. Scoped
+    like list_jobs' default view (open, non-expired) so a chip's number matches what picking it
+    shows. NULL is_opportunity = not yet matched (unrated)."""
+    where = ["section = 'jobs'", "listing_status != 'closed'"]
+    params: list = []
+    if not include_expired:
+        where.append("(application_deadline IS NULL OR application_deadline >= ?)")
+        params.append(today or now_iso()[:10])
+    rows = conn.execute(
+        f"""SELECT role_type, work_mode, match_tier, company_tier, is_opportunity
+              FROM items WHERE {' AND '.join(where)}""",
+        params,
+    ).fetchall()
+    role_types: dict[str, int] = {}
+    work_modes: dict[str, int] = {}
+    match_tiers: dict[str, int] = {}
+    company_tiers: dict[str, int] = {}
+    eligible = ineligible = unrated = 0
+    for r in rows:
+        for val, acc in ((r["role_type"], role_types), (r["work_mode"], work_modes),
+                         (r["match_tier"], match_tiers), (r["company_tier"], company_tiers)):
+            if val:
+                acc[val] = acc.get(val, 0) + 1
+        if r["is_opportunity"] == 1:
+            eligible += 1
+        elif r["is_opportunity"] == 0:
+            ineligible += 1
+        else:
+            unrated += 1
+    return {
+        "role_types": role_types, "work_modes": work_modes,
+        "match_tiers": match_tiers, "company_tiers": company_tiers,
+        "eligible": eligible, "ineligible": ineligible, "unrated": unrated,
+        "total": len(rows),
+    }
 
 
 def get_item(conn: sqlite3.Connection, item_id: int) -> sqlite3.Row | None:

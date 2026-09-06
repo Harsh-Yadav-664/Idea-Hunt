@@ -79,6 +79,115 @@
   .meta { color:var(--mut); font-size:11.5px; margin-top:3px; }
   .dup { color:var(--warn); }
   .badge { color:var(--mut); font-size:12px; }
+  .valuation { color:var(--mut); font-size:11px; margin-top:2px; white-space:nowrap; }
+  .btype-tag { color:#b794f4; background:#231b38; border-color:#3d2a6a; }
+  .chip.btype { color:#b794f4; }
+  .chip.btype.active { border-color:#b794f4; background:#231b38; color:#d6bcfa; }
+  /* section switch (Ideas · Competitions · Jobs) — the top-level axis, above the view toggle */
+  .sections { display:flex; gap:8px; padding:2px 22px 12px; }
+  .secbtn { background:var(--panel); border:1px solid var(--line); color:var(--mut); padding:7px 16px;
+            border-radius:8px; cursor:pointer; font-size:13.5px; font-weight:500; }
+  .secbtn:hover { color:var(--fg); }
+  .secbtn.active { color:var(--fg); border-color:var(--accent); background:#16233b; }
+  /* layout toggle (idea-card Feed vs Table) inside the radar filters */
+  .layout-toggle { display:flex; gap:4px; margin-left:auto; }
+  .ltbtn { background:var(--panel); border:1px solid var(--line); color:var(--mut); padding:4px 11px;
+           border-radius:6px; cursor:pointer; font-size:12.5px; }
+  .ltbtn.active { color:var(--fg); border-color:var(--accent); }
+  /* idea-card feed — the default Ideas view: lead with the idea, who needs it, earning potential */
+  .feed { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:12px; padding:14px 22px 40px; }
+  .icard { background:var(--panel); border:1px solid var(--line); border-radius:11px; padding:14px 15px;
+           cursor:pointer; display:flex; flex-direction:column; gap:8px; }
+  .icard:hover { border-color:var(--accent); }
+  .icard .ictop { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; }
+  .icard .ictitle { font-weight:600; font-size:14.5px; line-height:1.35; }
+  .icard .icwho { color:var(--mut); font-size:12.5px; line-height:1.45; }
+  .icard .icearn { font-size:12.5px; }
+  .icard .icearn b { color:var(--accent); font-size:13.5px; }
+  .icard .icmeta { display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center; margin-top:auto; }
+  .icard .icmeta .reward, .icard .icmeta .valuation { margin:0; }
+  /* Wave 6 two-tier feed: AI-approved opportunities are highlighted (accent border + tint + a
+     ★ badge) and fully enriched; un-vetted raw listings render plain below them, still browsable. */
+  .icard.vetted { border-color:var(--accent); background:linear-gradient(180deg,#16233b,var(--panel) 70%); }
+  .icard.vetted .ictitle { color:#dbe8ff; }
+  .vbadge { display:inline-block; font-size:10px; font-weight:700; padding:1px 7px; border-radius:999px;
+            background:var(--accent); color:#06122b; white-space:nowrap; }
+  .icraw { color:var(--mut); font-style:italic; }
+  .comp-badge { display:inline-block; font-size:10.5px; padding:1px 8px; border-radius:999px;
+                background:#2a2410; color:#e3c766; border:1px solid #5c4d18; white-space:nowrap; }
+  /* ── Jobs section (Wave 7): résumé panel + résumé-matched job feed ─────────────────── */
+  #jobs { padding-bottom:40px; }
+  /* résumé / preferences panel — supplied ONCE, editable anytime, never asked per-scan */
+  .jpanel { margin:4px 22px 0; background:var(--panel); border:1px solid var(--line); border-radius:11px; }
+  .jpanel-head { display:flex; align-items:center; gap:10px; padding:12px 16px; cursor:pointer; user-select:none; }
+  .jpanel-head h2 { font-size:14px; margin:0; font-weight:600; }
+  .jpanel-head .caret { color:var(--mut); transition:transform .15s ease; margin-left:auto; }
+  .jpanel.collapsed .caret { transform:rotate(-90deg); }
+  .jpanel-head .pstate { font-size:12px; color:var(--mut); font-weight:400; }
+  .jpanel-body { padding:0 16px 16px; display:grid; gap:12px; }
+  .jpanel.collapsed .jpanel-body { display:none; }
+  .jrow { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end; }
+  .jfield { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--mut); }
+  .jfield input[type=text], .jfield input[type=number], .jfield select {
+    background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font-size:13px; }
+  .jfield input[type=text] { width:220px; }
+  .resume-ta { width:100%; min-height:150px; resize:vertical; background:var(--bg); color:var(--fg);
+    border:1px solid var(--line); border-radius:8px; padding:10px 12px; font:12.5px/1.5 ui-monospace,Consolas,monospace; }
+  .jpanel-actions { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .jsave { background:var(--accent); border:1px solid var(--accent); color:#06122b; font-weight:600;
+    padding:7px 16px; border-radius:7px; cursor:pointer; font-size:13px; }
+  .jsave:disabled { opacity:.5; cursor:not-allowed; }
+  .jupload { background:var(--panel); border:1px solid var(--line); color:var(--fg); padding:7px 13px;
+    border-radius:7px; cursor:pointer; font-size:13px; }
+  .jupload:hover { border-color:var(--accent); }
+  .jpanel-msg { font-size:12px; color:var(--mut); } .jpanel-msg.ok { color:var(--paid); } .jpanel-msg.err { color:#f85149; }
+  /* banner shown when no résumé is saved */
+  .jbanner { margin:12px 22px 0; padding:11px 15px; border-radius:9px; background:#2a2410; border:1px solid #5c4d18;
+    color:#e3c766; font-size:13px; }
+  /* jobs filter row */
+  .jfilters { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:14px 22px 4px; color:var(--mut); }
+  .jfilters label { display:flex; gap:6px; align-items:center; font-size:12.5px; }
+  .jchips { display:flex; flex-wrap:wrap; gap:6px; padding:8px 22px 0; }
+  /* job cards */
+  .jfeed { display:grid; grid-template-columns:repeat(auto-fill,minmax(360px,1fr)); gap:12px; padding:14px 22px 0; }
+  .jcard { background:var(--panel); border:1px solid var(--line); border-radius:11px; padding:14px 15px;
+    display:flex; flex-direction:column; gap:9px; }
+  .jcard.tier-strong { border-color:#2c5c39; background:linear-gradient(180deg,#132417,var(--panel) 75%); }
+  .jcard.tier-good { border-color:#2a4570; }
+  .jctop { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; }
+  .jtitle { font-weight:600; font-size:14.5px; line-height:1.35; }
+  .jcompany { color:var(--fg); font-size:12.5px; margin-top:2px; }
+  .jcompany .ctier { color:var(--mut); font-size:11px; text-transform:capitalize; }
+  /* match-tier badge (strong=green / good=blue / medium=amber / weak=grey) */
+  .mtier { display:inline-flex; align-items:baseline; gap:5px; font-size:10.5px; font-weight:700; padding:3px 9px;
+    border-radius:999px; white-space:nowrap; text-transform:uppercase; letter-spacing:.03em; }
+  .mtier .mscore { font-size:12px; }
+  .mtier-strong { background:#12351d; color:#5fd882; border:1px solid #2c5c39; }
+  .mtier-good { background:#152840; color:#7fb2ff; border:1px solid #2a4570; }
+  .mtier-medium { background:#2a2410; color:#e3c766; border:1px solid #5c4d18; }
+  .mtier-weak { background:var(--chip); color:var(--mut); border:1px solid var(--line); }
+  .mtier-none { background:var(--chip); color:var(--mut); border:1px solid var(--line); }
+  .jchip { display:inline-block; font-size:10.5px; padding:1px 8px; border-radius:999px; background:var(--chip);
+    color:var(--mut); white-space:nowrap; }
+  .jchip.remote { color:#7ee3a6; } .jchip.role { color:#a9c7ff; }
+  /* location badge — the "show all, rank India first" cue: India green, remote teal, foreign muted */
+  .jloc { display:inline-block; font-size:10.5px; font-weight:600; padding:1px 8px; border-radius:999px;
+    white-space:nowrap; margin-left:6px; vertical-align:middle; }
+  .jloc-india { background:#12351d; color:#5fd882; border:1px solid #2c5c39; }
+  .jloc-remote { background:#12312f; color:#5fd8cf; border:1px solid #1f5c56; }
+  .jloc-foreign { background:#2a2410; color:#e3c766; border:1px solid #5c4d18; }
+  .jcard.loc-foreign { border-color:#5c4d18; background:linear-gradient(180deg,#2a2410,var(--panel) 75%); }   /* onsite-abroad roles are highlighted */
+  .jmeta { display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:12px; color:var(--mut); }
+  .jcloses { color:var(--warn); font-size:11.5px; }
+  .jsalary { color:var(--mut); font-size:11.5px; }
+  .jreason { color:var(--mut); font-size:12.5px; line-height:1.45; }
+  .jskills { display:flex; flex-wrap:wrap; gap:4px; }
+  .skill { font-size:10.5px; padding:1px 7px; border-radius:999px; }
+  .skill.match { background:#12351d; color:#7ee3a6; } .skill.gap { background:#2a1a1a; color:#f0a3a3; }
+  .jbottom { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:auto; padding-top:4px; }
+  .applybtn { background:var(--accent); color:#06122b; text-decoration:none; padding:6px 14px; border-radius:7px;
+    font-weight:600; font-size:13px; white-space:nowrap; }
+  .applybtn:hover { filter:brightness(1.08); }
   .empty { padding:40px 22px; color:var(--mut); }
   select.status { padding:3px 6px; font-size:12px; }
   /* recommendations */
@@ -122,6 +231,12 @@
   <div class="sub">What the market wants built — AI, automation, n8n, agents, cyber &amp; tools. Scored by value-per-effort, triaged by you.</div>
 </header>
 
+<div class="sections" id="sections">
+  <button class="secbtn active" data-section="ideas" title="What the market wants built — the default radar">💡 Ideas</button>
+  <button class="secbtn" data-section="competitions" title="Hackathons & ML competitions with cash prizes (opt-in scan)">🏆 Competitions</button>
+  <button class="secbtn" data-section="jobs" title="Intern & new-grad roles matched to your résumé — eligibility-filtered, rated strong→weak">💼 Jobs</button>
+</div>
+
 <div class="views">
   <button class="viewbtn active" data-view="radar">Radar</button>
   <button class="viewbtn" data-view="recs">Recommendations</button>
@@ -139,12 +254,7 @@
   <!-- Source selector: choose which sources to scrape -->
   <div class="src-wrap">
     <button class="src-toggle" id="src-toggle" title="Choose which sources to scrape">Sources ▾</button>
-    <div class="src-pop" id="src-pop">
-      <label><input type="checkbox" class="src-cb" value="hackernews" checked /> Hacker News</label>
-      <label><input type="checkbox" class="src-cb" value="reddit" checked /> Reddit</label>
-      <label><input type="checkbox" class="src-cb" value="github" checked /> GitHub</label>
-      <label><input type="checkbox" class="src-cb" value="kaggle" checked /> Kaggle</label>
-    </div>
+    <div class="src-pop" id="src-pop"><!-- populated per current section by rebuildSources() --></div>
   </div>
   <span class="runstatus" id="runstatus"></span>
 </div>
@@ -153,9 +263,12 @@
 <div id="radar">
   <nav class="tabs" id="tabs"></nav>
   <div class="chips" id="domains"></div>
+  <!-- Build-type chips (LLM-inferred) + export button -->
+  <div class="chips" id="buildtypes" style="margin-top:4px"></div>
   <div class="filters">
     <label>Sort
       <select id="sort">
+        <option value="radar">Analyzed first</option>
         <option value="score">Best score</option>
         <option value="reward">Highest reward</option>
         <option value="recency">Most recent</option>
@@ -181,12 +294,78 @@
       </select>
     </label>
     <label><input type="checkbox" id="show_hidden" /> Show hidden</label>
+    <div class="layout-toggle">
+      <button class="ltbtn active" id="lt-feed" title="Idea-card feed — leads with what to build + earning potential">▦ Feed</button>
+      <button class="ltbtn" id="lt-table" title="Compact sortable table">≣ Table</button>
+    </div>
+    <button id="export-btn" class="runbtn" title="Download current filtered view as CSV">⬇ Export CSV</button>
   </div>
-  <div id="table"></div>
+  <div id="listing"></div>
 </div>
 
 <!-- RECOMMENDATIONS VIEW -->
 <div id="recs" style="display:none"><div class="buckets" id="buckets"></div></div>
+
+<!-- JOBS SECTION (Wave 7) — résumé-matched intern/new-grad finder. Its OWN view + feed: the run
+     bar stays (Run scan = scrape jobs + résumé-match) but the Radar/Recs toggle is hidden. -->
+<div id="jobs" style="display:none">
+  <!-- Résumé + placement preferences — supplied ONCE, editable anytime, NEVER asked per-scan. -->
+  <div class="jpanel" id="jpanel">
+    <div class="jpanel-head" id="jpanel-head">
+      <h2>📄 Your résumé &amp; preferences</h2>
+      <span class="pstate" id="jpanel-state"></span>
+      <span class="caret">▾</span>
+    </div>
+    <div class="jpanel-body">
+      <div class="jrow">
+        <label class="jupload">📎 Upload PDF
+          <input type="file" id="resume-file" accept="application/pdf,.pdf" style="display:none" />
+        </label>
+        <span class="jpanel-msg" id="resume-msg">or paste your résumé text below</span>
+      </div>
+      <textarea class="resume-ta" id="resume-text" placeholder="Paste your résumé here, or upload a PDF above. Include your skills, projects, coursework and graduation year — every job is rated against this text."></textarea>
+      <div class="jrow">
+        <label class="jfield">Graduation year
+          <input type="number" id="grad-year" min="2024" max="2030" step="1" value="2027" />
+        </label>
+        <label class="jfield">Work mode
+          <select id="work-mode-pref">
+            <option value="remote-preferred">Remote preferred</option>
+            <option value="any">Any (remote or on-site)</option>
+            <option value="remote-only">Remote only</option>
+          </select>
+        </label>
+        <label class="jfield">Locations
+          <input type="text" id="locations" placeholder="India, Remote" />
+        </label>
+      </div>
+      <div class="jpanel-actions">
+        <button class="jsave" id="jsave">Save profile</button>
+        <span class="jpanel-msg" id="jsave-msg"></span>
+      </div>
+    </div>
+  </div>
+  <!-- Shown only when no résumé is saved. -->
+  <div class="jbanner" id="jbanner" style="display:none">
+    📄 <b>Add your résumé</b> to rate matches — open the panel above, paste or upload it, then Save.
+    Jobs still scan without it; you just won't get personalized strong→weak ratings.
+  </div>
+  <!-- Jobs filters (own axis — role / work-mode / match tier / company tier). -->
+  <div class="jfilters" id="jfilters">
+    <label>Role <select id="jf-role"><option value="">All</option></select></label>
+    <label>Work mode <select id="jf-mode"><option value="">All</option></select></label>
+    <label>Match
+      <select id="jf-tier">
+        <option value="">All</option><option value="strong">Strong</option>
+        <option value="good">Good</option><option value="medium">Medium</option><option value="weak">Weak</option>
+      </select>
+    </label>
+    <label>Company <select id="jf-company"><option value="">All</option></select></label>
+    <label><input type="checkbox" id="jf-eligible" checked /> Eligible only</label>
+    <label><input type="checkbox" id="jf-expired" /> Include expired</label>
+  </div>
+  <div id="jobs-list"></div>
+</div>
 
 <!-- DETAIL PANEL -->
 <div id="scrim"></div>
@@ -202,23 +381,31 @@ const DOMAINS = ["ai","ml","rag","agents","automation","n8n","cybersecurity","de
 const STATUSES = ["new","interested","doing","done","ignored"];
 const RATING_KEYS = ["demand","monetization","buildability","learning","portfolio","reuse","complexity","confidence"];
 
-const state = { view:"radar", signal:"", domain:"", sort:"score",
-                min_score:"", max_hours:"", difficulty:"", currency:"", status:"", show_hidden:false };
+const state = { view:"radar", section:"ideas", layout:"feed",
+                signal:"", domain:"", build_type:"", sort:"radar",
+                min_score:"", max_hours:"", difficulty:"", currency:"", status:"", show_hidden:false,
+                jobs:{ role_type:"", work_mode:"", match_tier:"", company_tier:"",
+                       eligible_only:true, include_expired:false },
+                profile:null };
 
 const esc = s => (s||"").replace(/[&<>"]/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
 const g = id => document.getElementById(id);
 
 function money(usd, inr, amount, currency) {
   if (usd == null && inr == null) {
-    // FX pricing unavailable (offline scan / unsupported currency) yet a reward was
-    // parsed — show it as-listed rather than a bare "—", so a real reward never reads
-    // as "no reward". The rewards floor keeps prose-noise numbers out of here entirely.
     if (amount != null) return `<div class="reward">${esc(currency||"?")} ${(+amount).toLocaleString()}</div>`;
     return '<span class="none">—</span>';
   }
   const u = usd == null ? "" : `<span class="usd">$${Math.round(usd).toLocaleString()}</span>`;
   const i = inr == null ? "" : `<span class="inr">₹${Math.round(inr).toLocaleString()}</span>`;
   return `<div class="reward">${u}${u&&i?"<br>":""}${i}</div>`;
+}
+function valuation(val_amount, val_currency) {
+  if (val_amount != null) {
+    const sym = val_currency === 'INR' ? '₹' : (val_currency === 'EUR' ? '€' : (val_currency === 'GBP' ? '£' : '$'));
+    return `<div class="valuation" title="Reference valuation (sold for / ARR / revenue) — not directly earnable">📊 ${sym}${Math.round(val_amount).toLocaleString()}</div>`;
+  }
+  return '<span class="none">—</span>';
 }
 function scoreCell(s) {
   if (s == null) return '<span class="score lo">—<small>unscored</small></span>';
@@ -235,12 +422,20 @@ function tags(sigs, doms) {
   const d = (doms||[]).map(x => `<span class="tag dom">${esc(x)}</span>`).join("");
   return s + d;
 }
+// 🏆 Competition badge — shown only in the Competitions section. Section is a separate axis from
+// category, so a cash-prize hackathon promoted to `paid-bounty` still badges here (that's why the
+// section column exists); we key off state.section, not category.
+function compBadge() {
+  return state.section === "competitions" ? '<span class="comp-badge">🏆 Competition</span>' : "";
+}
 
 // ── data loads ─────────────────────────────────────────────────────────────
 async function loadRadar() {
   const p = new URLSearchParams();
+  if (state.section) p.set("section", state.section);
   if (state.signal) p.set("signal", state.signal);
   if (state.domain) p.set("domain", state.domain);
+  if (state.build_type) p.set("build_type", state.build_type);
   if (state.sort) p.set("sort", state.sort);
   if (state.min_score) p.set("min_score", state.min_score);
   if (state.max_hours) p.set("max_hours", state.max_hours);
@@ -249,7 +444,8 @@ async function loadRadar() {
   if (state.status) p.set("status", state.status);
   if (state.show_hidden) p.set("show_hidden", "true");
   const data = await (await fetch("/api/items?" + p.toString())).json();
-  renderTabs(data.signals); renderDomains(data.domains); renderTable(data.items);
+  renderTabs(data.signals); renderDomains(data.domains); renderBuildTypes(data.build_types||{});
+  state.layout === "table" ? renderTable(data.items) : renderFeed(data.items);
 }
 
 function renderTabs(counts) {
@@ -263,38 +459,324 @@ function renderDomains(counts) {
   g("domains").innerHTML = DOMAINS.filter(d => counts[d]).map(d =>
     `<span class="chip ${d===state.domain?'active':''}" data-dom="${d}">${d}<span class="n">${counts[d]}</span></span>`).join("")
     || '<span class="none" style="font-size:12px">No domain tags yet</span>';
-  document.querySelectorAll(".chip").forEach(c => c.onclick = () => {
+  document.querySelectorAll(".chip[data-dom]").forEach(c => c.onclick = () => {
     state.domain = state.domain === c.dataset.dom ? "" : c.dataset.dom; loadRadar();
+  });
+}
+
+const BUILD_TYPE_LABELS = {
+  "n8n-workflow": "n8n", "python-script": "Python script", "automation-pipeline": "Automation",
+  "ai-agent": "AI Agent", "saas-app": "SaaS", "api-tool": "API Tool",
+  "data-pipeline": "Data Pipeline", "web-scraper": "Scraper", "browser-extension": "Extension",
+  "discord-bot": "Discord Bot", "telegram-bot": "Telegram Bot", "cli-tool": "CLI Tool",
+  "no-code": "No-Code", "full-stack": "Full Stack",
+};
+function renderBuildTypes(counts) {
+  const chips = Object.entries(counts).filter(([k, v]) => v > 0 && k !== 'other').map(([k, v]) =>
+    `<span class="chip btype ${k===state.build_type?'active':''}" data-bt="${k}">${BUILD_TYPE_LABELS[k]||k}<span class="n">${v}</span></span>`
+  ).join("");
+  g("buildtypes").innerHTML = chips || '';
+  document.querySelectorAll(".chip[data-bt]").forEach(c => c.onclick = () => {
+    state.build_type = state.build_type === c.dataset.bt ? "" : c.dataset.bt; loadRadar();
   });
 }
 function renderTable(items) {
   if (!items.length) {
-    g("table").innerHTML = '<div class="empty">No opportunities match — loosen the filters, or hit <b>▶ Run full scan</b> above to fetch and analyze fresh listings.</div>';
+    g("listing").innerHTML = '<div class="empty">No opportunities match — loosen the filters, or hit <b>▶ Run full scan</b> above to fetch and analyze fresh listings.</div>';
     return;
   }
+  const today = new Date().toISOString().slice(0,10);
   const rows = items.map(it => {
     const opts = STATUSES.map(s => `<option value="${s}" ${s===it.personal_status?"selected":""}>${s}</option>`).join("");
     const closed = it.listing_status==="closed" ? ' <span class="dup">· closed</span>' : "";
     const dup = it.possible_duplicate_of ? ` <span class="dup">⚠ also seen</span>` : "";
     const src = it.source_count>1 ? ` <span class="badge">×${it.source_count} sources</span>` : "";
     const date = (it.posted_date || it.last_seen_at || "").slice(0,10);
+    // ✨ badge: analyzed today (analyzed_at date portion matches today)
+    const newBadge = (it.analyzed_at && it.analyzed_at.slice(0,10) === today)
+      ? ' <span class="badge" title="Analyzed in this session" style="background:var(--accent);color:#06122b">✨ new</span>' : '';
+    // Build type tag (small, styled differently from domain chips)
+    const btTag = it.build_type && it.build_type !== 'other'
+      ? `<span class="tag btype-tag">${BUILD_TYPE_LABELS[it.build_type]||it.build_type}</span>` : '';
     return `<tr data-id="${it.id}">
       <td>${scoreCell(it.opportunity_score)}</td>
       <td>${money(it.reward_usd, it.reward_inr, it.reward_amount, it.reward_currency)}</td>
+      <td>${valuation(it.valuation_amount, it.valuation_currency)}</td>
       <td>${effortCell(it.est_hours, it.difficulty)}</td>
-      <td><span class="rowtitle">${esc(it.title)}</span>${src}${dup}${closed}
+      <td><span class="rowtitle">${esc(it.title)}</span>${newBadge}${compBadge()}${btTag}${src}${dup}${closed}
           <div>${tags(it.signals, it.domains)}</div>
           <div class="meta">${it.problem ? esc(it.problem) : date}</div></td>
       <td><select class="status" data-id="${it.id}" onclick="event.stopPropagation()">${opts}</select></td>
     </tr>`;
   }).join("");
-  g("table").innerHTML = `<table><thead><tr>
-      <th>Score</th><th>Reward</th><th>Effort</th><th>Opportunity</th><th>Status</th>
+  g("listing").innerHTML = `<table><thead><tr>
+      <th>Score</th><th>Reward</th><th>Valuation</th><th>Effort</th><th>Opportunity</th><th>Status</th>
     </tr></thead><tbody>${rows}</tbody></table>`;
-  document.querySelectorAll("#table tbody tr").forEach(tr =>
+  document.querySelectorAll("#listing tbody tr").forEach(tr =>
     tr.onclick = () => openDetail(tr.dataset.id));
   document.querySelectorAll("select.status").forEach(sel =>
     sel.onchange = async () => { await setStatus(sel.dataset.id, sel.value); loadRadar(); });
+}
+
+// ── idea-card feed (default Ideas view) ──────────────────────────────────────
+// A compact earning figure from the projected est_earning_* columns (the detail panel's
+// earningLine() also folds in the AI note, which isn't in the list projection — cards stay lean).
+function earningChip(it) {
+  const lo = it.est_earning_low, hi = it.est_earning_high;
+  if (lo == null && hi == null) return "";
+  const cur = it.earning_currency || "USD";
+  const sym = cur === 'INR' ? '₹' : cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : '$';
+  const n = v => (+v).toLocaleString(undefined, {maximumFractionDigits:0});
+  let range = (lo != null && hi != null) ? `${sym}${n(lo)}–${sym}${n(hi)}`
+            : hi != null ? `up to ${sym}${n(hi)}` : `${sym}${n(lo)}+`;
+  const MODEL = {one_off:"one-off", recurring:"recurring", productizable:"productizable"};
+  const model = it.earning_model ? ` · ${esc(MODEL[it.earning_model] || it.earning_model.replace(/_/g,' '))}` : "";
+  return `<div class="icearn">💡 <b>~${range}</b> <span style="color:var(--mut)">realistic potential${model}</span></div>`;
+}
+function ideaCard(it) {
+  const vetted = it.is_opportunity === 1;      // AI-approved → highlighted + enriched tier
+  const analyzed = it.analyzed_at != null;      // been through the LLM (approved OR rejected)
+  const btTag = it.build_type && it.build_type !== 'other'
+    ? `<span class="tag btype-tag">${BUILD_TYPE_LABELS[it.build_type]||it.build_type}</span>` : '';
+  const reward = money(it.reward_usd, it.reward_inr, it.reward_amount, it.reward_currency);
+  const val = it.valuation_amount != null ? valuation(it.valuation_amount, it.valuation_currency) : '';
+  const src = it.source_count > 1 ? `<span class="badge">×${it.source_count} sources</span>` : '';
+  // The "who needs it" line keys off ANALYSIS STATE, not it.problem — an approved/rejected row can
+  // have an empty problem and must not be mislabeled "not analyzed". Un-vetted raw listings get a
+  // neutral, non-alarming note; they're still fully browsable, just not enriched.
+  const who = it.problem ? esc(it.problem)
+            : analyzed ? '<span class="none">No one-line summary — open the original for details</span>'
+            : '<span class="icraw">Raw listing — not yet vetted</span>';
+  const badge = vetted ? '<span class="vbadge">★ vetted</span>' : '';
+  return `<div class="icard ${vetted ? 'vetted' : 'plain'}" data-id="${it.id}">
+    <div class="ictop"><div class="ictitle">${esc(it.title)}</div>${scoreCell(it.opportunity_score)}</div>
+    <div class="icwho">${who}</div>
+    ${earningChip(it)}
+    <div class="icmeta">${badge}${compBadge()}${btTag}${effortCell(it.est_hours, it.difficulty)}${reward}${val}${src}</div>
+    <div>${tags(null, it.domains)}</div>
+  </div>`;
+}
+function renderFeed(items) {
+  if (!items.length) {
+    g("listing").innerHTML = '<div class="empty">No ideas match — loosen the filters, or hit <b>▶ Run full scan</b> above to fetch and curate fresh ideas.</div>';
+    return;
+  }
+  g("listing").innerHTML = `<div class="feed">${items.map(ideaCard).join("")}</div>`;
+  document.querySelectorAll(".icard").forEach(c => c.onclick = () => openDetail(c.dataset.id));
+}
+
+// ── sections axis (Ideas · Competitions · Jobs) ──────────────────────────────
+// Mirrors cli.py's SECTION_SOURCES so the source popover only offers the current section's
+// sources (Upwork under Ideas, Devpost/Kaggle under Competitions, Remotive under Jobs).
+const SECTION_SRC = {
+  ideas: [["hackernews","Hacker News"],["reddit","Reddit"],["github","GitHub"],
+          ["producthunt","ProductHunt"],["algora","Algora"],["upwork","Upwork"]],
+  competitions: [["devpost","Devpost"],["kaggle","Kaggle"]],
+  jobs: [["remoteok","RemoteOK"],["arbeitnow","Arbeitnow"],["themuse","The Muse"],
+         ["himalayas","Himalayas"],["remotive","Remotive"],
+         ["greenhouse","Greenhouse"],["lever","Lever"],["ashby","Ashby"],
+         ["adzuna","Adzuna"],["jooble","Jooble"],
+         ["linkedin","LinkedIn"],["naukri","Naukri"],["wellfound","Wellfound"],
+         ["cutshort","Cutshort"],["indeed","Indeed"]],
+};
+function rebuildSources(sec) {
+  const list = SECTION_SRC[sec] || SECTION_SRC.ideas;
+  g("src-pop").innerHTML = list.map(([v,label]) =>
+    `<label><input type="checkbox" class="src-cb" value="${v}" checked /> ${esc(label)}</label>`).join("");
+}
+function switchSection(sec) {
+  state.section = sec;
+  document.querySelectorAll(".secbtn").forEach(x => x.classList.toggle("active", x.dataset.section === sec));
+  const isJobs = sec === "jobs";
+  // Jobs is its OWN world: a dedicated view + feed. The run bar stays in every section (a Jobs
+  // "Run full scan" = scrape job sources + résumé-match); only the Radar/Recs view toggle is
+  // Ideas/Competitions-specific, so it's hidden for Jobs.
+  g("jobs").style.display = isJobs ? "" : "none";
+  document.querySelector(".views").style.display = isJobs ? "none" : "";
+  document.querySelector(".runbar").style.display = "";
+  g("radar").style.display = (!isJobs && state.view === "radar") ? "" : "none";
+  g("recs").style.display  = (!isJobs && state.view === "recs")  ? "" : "none";
+  // Section is a different universe: clear cross-section facet filters so counts stay consistent.
+  state.signal = ""; state.domain = ""; state.build_type = "";
+  rebuildSources(sec);
+  if (isJobs) { loadProfile(); loadJobs(); }
+  else refresh();
+}
+
+// ══ Jobs section (Wave 7): résumé panel + résumé-matched feed — its own load/render path ══════
+// Distinct from the Ideas radar in every way: a saved-once résumé drives strong→weak match ratings,
+// cards lead with fit (not build-value), and the feed is served by /api/jobs (db.list_jobs), never
+// /api/items. Salaries ride grey valuation (a wage is never an earnable reward).
+const MATCH_TIERS = { strong:"Strong", good:"Good", medium:"Medium", weak:"Weak" };
+const ROLE_LABELS = { internship:"Internship", "new-grad":"New grad", "full-time":"Full-time" };
+// Location badge — mirrors app/sources/_jobutil.location_label so unrated rows read the same as
+// rated ones. The LLM's location_fit (which also flags region-locked "remote — US only" as foreign)
+// wins when present; otherwise we infer from the stored location/work_mode.
+const JOB_LOC = { india:{cls:"jloc-india", txt:"🇮🇳 India"}, remote:{cls:"jloc-remote", txt:"🌐 Remote"},
+                  foreign:{cls:"jloc-foreign", txt:"✈️ Onsite abroad"} };
+const INDIA_RE = /\b(india|bharat|bengaluru|bangalore|mumbai|delhi|ncr|hyderabad|pune|chennai|gurgaon|gurugram|noida|kolkata|ahmedabad|jaipur|indore|coimbatore|kochi|cochin|thiruvananthapuram|trivandrum|chandigarh|nagpur|vizag|visakhapatnam)\b/i;
+function locFit(j, m) {
+  if (m && JOB_LOC[m.location_fit]) return m.location_fit;      // the LLM's nuanced call wins
+  if (INDIA_RE.test(j.location || "")) return "india";          // \b keeps "Indiana" from matching
+  if (/remote/i.test(j.work_mode || "")) return "remote";
+  return "foreign";
+}
+const JOB_FILTER_ORDER = {
+  role:    ["internship", "new-grad", "full-time"],
+  mode:    ["remote", "hybrid", "on-site", "onsite"],
+  company: ["startup", "small", "mid", "big"],
+};
+
+// Rebuild a filter <select> from facet counts (options track the data), preserving the selection.
+function fillSelect(id, counts, order, current) {
+  const keys = Object.keys(counts || {});
+  keys.sort((a, b) => {
+    const ia = order.indexOf(a), ib = order.indexOf(b);
+    if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    return a.localeCompare(b);
+  });
+  g(id).innerHTML = ['<option value="">All</option>'].concat(keys.map(k =>
+    `<option value="${esc(k)}">${esc(k)} (${counts[k]})</option>`)).join("");
+  g(id).value = current || "";
+}
+
+// ── résumé / preferences panel (supplied once, editable anytime) ──────────────
+async function loadProfile() {
+  let p;
+  try { p = await (await fetch("/api/profile")).json(); } catch { return; }
+  state.profile = p;
+  g("resume-text").value = p.resume_text || "";
+  g("grad-year").value = p.grad_year || 2027;
+  g("work-mode-pref").value = p.work_mode_pref || "remote-preferred";
+  g("locations").value = p.locations || "";
+  updateProfileState(p);
+  g("jpanel").classList.toggle("collapsed", !!p.has_resume);  // returning user → collapsed; new → open
+}
+function updateProfileState(p) {
+  const has = p && p.has_resume;
+  g("jbanner").style.display = has ? "none" : "";
+  const when = p && p.updated_at ? " · saved " + p.updated_at.slice(0, 10) : "";
+  g("jpanel-state").textContent = has ? ("Résumé saved" + when) : "No résumé saved yet";
+}
+async function saveProfile() {
+  const btn = g("jsave"), msg = g("jsave-msg");
+  btn.disabled = true; msg.className = "jpanel-msg"; msg.textContent = "Saving…";
+  const body = {
+    resume_text: g("resume-text").value,
+    grad_year: parseInt(g("grad-year").value, 10) || 2027,
+    work_mode_pref: g("work-mode-pref").value,
+    locations: g("locations").value,
+  };
+  try {
+    const p = await (await fetch("/api/profile", { method:"POST",
+      headers:{"Content-Type":"application/json"}, body:JSON.stringify(body) })).json();
+    state.profile = p; updateProfileState(p);
+    msg.className = "jpanel-msg ok"; msg.textContent = "✓ Saved — next scan will rate against this.";
+  } catch { msg.className = "jpanel-msg err"; msg.textContent = "✕ Save failed"; }
+  btn.disabled = false;
+  setTimeout(() => { msg.textContent = ""; msg.className = "jpanel-msg"; }, 5000);
+}
+// Upload parses the PDF to text and drops it in the textarea — it does NOT save. The user reviews,
+// edits, then hits Save (matches the "review before commit" API contract).
+async function uploadResume(file) {
+  const msg = g("resume-msg");
+  msg.className = "jpanel-msg"; msg.textContent = "Reading " + file.name + "…";
+  const fd = new FormData(); fd.append("file", file);
+  let res;
+  try { res = await fetch("/api/profile/resume", { method:"POST", body:fd }); }
+  catch { msg.className = "jpanel-msg err"; msg.textContent = "✕ Upload failed"; return; }
+  if (!res.ok) {
+    let detail = "Couldn't read that PDF — paste the text instead.";
+    try { detail = (await res.json()).detail || detail; } catch {}
+    msg.className = "jpanel-msg err"; msg.textContent = "✕ " + detail; return;
+  }
+  const data = await res.json();
+  g("resume-text").value = data.text || "";
+  msg.className = "jpanel-msg ok";
+  msg.textContent = "✓ Parsed " + (data.filename || "PDF") + " — review below, then Save profile.";
+}
+
+// ── jobs feed ─────────────────────────────────────────────────────────────────
+async function loadJobs() {
+  const jf = state.jobs, p = new URLSearchParams();
+  if (jf.role_type) p.set("role_type", jf.role_type);
+  if (jf.work_mode) p.set("work_mode", jf.work_mode);
+  if (jf.match_tier) p.set("match_tier", jf.match_tier);
+  if (jf.company_tier) p.set("company_tier", jf.company_tier);
+  p.set("eligible_only", jf.eligible_only ? "true" : "false");
+  if (jf.include_expired) p.set("include_expired", "true");
+  let data;
+  try { data = await (await fetch("/api/jobs?" + p.toString())).json(); }
+  catch { g("jobs-list").innerHTML = '<div class="empty">Couldn\'t load jobs.</div>'; return; }
+  renderJobs(data);
+}
+function renderJobs(data) {
+  const jobs = data.jobs || [], f = data.facets || {};
+  if (typeof data.has_resume === "boolean") g("jbanner").style.display = data.has_resume ? "none" : "";
+  fillSelect("jf-role", f.role_types, JOB_FILTER_ORDER.role, state.jobs.role_type);
+  fillSelect("jf-mode", f.work_modes, JOB_FILTER_ORDER.mode, state.jobs.work_mode);
+  fillSelect("jf-company", f.company_tiers, JOB_FILTER_ORDER.company, state.jobs.company_tier);
+  if (!jobs.length) {
+    g("jobs-list").innerHTML = '<div class="empty">No matching jobs yet — loosen the filters, or save your résumé and hit <b>▶ Run full scan</b> above to fetch fresh intern / new-grad openings.</div>';
+    return;
+  }
+  g("jobs-list").innerHTML = `<div class="jfeed">${jobs.map(jobCard).join("")}</div>`;
+  document.querySelectorAll(".jcard .applybtn").forEach(a => a.onclick = e => e.stopPropagation());
+}
+function jobCard(j) {
+  const m = j.match || {};
+  const tierCls = "mtier-" + (j.match_tier || "none");
+  const tierLabel = j.match_tier ? (MATCH_TIERS[j.match_tier] || j.match_tier)
+                  : (j.analyzed_at ? "Rated" : "Not yet rated");
+  const score = j.match_score != null ? `<span class="mscore">${(+j.match_score).toFixed(0)}</span>` : "";
+  const fit = locFit(j, m);
+  const locBadge = `<span class="jloc ${JOB_LOC[fit].cls}">${JOB_LOC[fit].txt}</span>`;
+  // Highlight strong/good matches; visibly de-emphasize onsite-abroad roles (shown, ranked below).
+  const tierCard = j.match_tier === "strong" ? "tier-strong" : j.match_tier === "good" ? "tier-good" : "";
+  const cardCls = tierCard + (fit === "foreign" ? " loc-foreign" : "");
+  const company = j.company ? esc(j.company) : "—";
+  const ctier = j.company_tier ? `<span class="ctier">· ${esc(j.company_tier)}</span>` : "";
+  const role = j.role_type ? `<span class="jchip role">${esc(ROLE_LABELS[j.role_type] || j.role_type)}</span>` : "";
+  const mode = j.work_mode ? `<span class="jchip ${/remote/i.test(j.work_mode) ? "remote" : ""}">${esc(j.work_mode)}</span>` : "";
+  const loc = j.location ? `<span>📍 ${esc(j.location)}</span>` : "";
+  let salary = "";
+  if (j.valuation_amount != null) {   // salary/stipend = grey reference, never an earnable reward
+    const cur = j.valuation_currency || "USD";
+    const sym = cur === "INR" ? "₹" : cur === "EUR" ? "€" : cur === "GBP" ? "£" : "$";
+    const per = m.salary_period ? "/" + esc(m.salary_period) : "";
+    salary = `<span class="jsalary">💰 ${sym}${Math.round(j.valuation_amount).toLocaleString()}${per}</span>`;
+  }
+  const closes = j.application_deadline
+    ? `<span class="jcloses">⏳ closes ${esc(j.application_deadline.slice(0, 10))}</span>` : "";
+  const reason = m.reason ? `<div class="jreason">${esc(m.reason)}</div>` : "";
+  const timing = m.timing_note ? `<div class="jreason" style="color:var(--accent)">🎓 ${esc(m.timing_note)}</div>` : "";
+  const matched = (m.matched_skills || []).slice(0, 8).map(s => `<span class="skill match">${esc(s)}</span>`).join("");
+  const gaps = (m.skill_gaps || []).slice(0, 6).map(s => `<span class="skill gap">${esc(s)}</span>`).join("");
+  const skills = (matched || gaps) ? `<div class="jskills">${matched}${gaps}</div>` : "";
+  const posted = (j.posted_date || j.last_seen_at || "").slice(0, 10);
+  const foot = closes || (posted ? `<span class="jsalary">posted ${posted}</span>` : "");
+  return `<div class="jcard ${cardCls}">
+    <div class="jctop">
+      <div><div class="jtitle">${esc(j.title)}</div>
+           <div class="jcompany">${company} ${ctier} ${locBadge}</div></div>
+      <span class="mtier ${tierCls}">${esc(tierLabel)}${score}</span>
+    </div>
+    <div class="jmeta">${role}${mode}${loc}${salary}</div>
+    ${reason}${timing}${skills}
+    <div class="jbottom"><span class="jmeta">${foot}</span>
+      <a class="applybtn" href="${esc(j.canonical_url)}" target="_blank" rel="noopener">Apply ↗</a></div>
+  </div>`;
+}
+function setupJobsUI() {
+  g("jpanel-head").onclick = () => g("jpanel").classList.toggle("collapsed");
+  g("resume-file").onchange = e => { if (e.target.files[0]) uploadResume(e.target.files[0]); };
+  g("jsave").onclick = saveProfile;
+  g("jf-role").onchange = e => { state.jobs.role_type = e.target.value; loadJobs(); };
+  g("jf-mode").onchange = e => { state.jobs.work_mode = e.target.value; loadJobs(); };
+  g("jf-tier").onchange = e => { state.jobs.match_tier = e.target.value; loadJobs(); };
+  g("jf-company").onchange = e => { state.jobs.company_tier = e.target.value; loadJobs(); };
+  g("jf-eligible").onchange = e => { state.jobs.eligible_only = e.target.checked; loadJobs(); };
+  g("jf-expired").onchange = e => { state.jobs.include_expired = e.target.checked; loadJobs(); };
 }
 
 async function loadRecs() {
@@ -338,6 +820,29 @@ function suggestAction(it, a) {
   if (h && h <= 10) return "A short build with real upside — good next project.";
   return "Solid opportunity — scope an MVP and validate demand before going deep.";
 }
+// The emotional payload of the whole tool: what a solo builder could REALISTICALLY earn.
+// Rendered in accent-blue (an estimate), deliberately NOT the green reward tone — the user's
+// pain was "$100" looking like guaranteed instant cash. This is "you could make X by building",
+// not "you get X now". Draws from the AI-written est_earning_* columns + money.note.
+function earningLine(it, a) {
+  const lo = it.est_earning_low, hi = it.est_earning_high;
+  const note = a && a.money && a.money.note ? a.money.note : "";
+  if (lo == null && hi == null && !note) return "";
+  const cur = it.earning_currency || "USD";
+  const sym = cur === 'INR' ? '₹' : cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : '$';
+  const n = v => (+v).toLocaleString(undefined, {maximumFractionDigits:0});
+  let range = "";
+  if (lo != null && hi != null) range = `${sym}${n(lo)}–${sym}${n(hi)}`;
+  else if (hi != null)          range = `up to ${sym}${n(hi)}`;
+  else if (lo != null)          range = `${sym}${n(lo)}+`;
+  const MODEL = {one_off:"one-off build", recurring:"recurring revenue", productizable:"productizable product"};
+  const model = it.earning_model ? ` · ${esc(MODEL[it.earning_model] || it.earning_model.replace(/_/g,' '))}` : "";
+  const fig = range
+    ? `<div><b style="color:var(--accent);font-size:15px">~${range}</b>` +
+      `<span style="color:var(--mut)"> realistic solo-builder potential${model}</span></div>` : "";
+  const noteHtml = note ? `<div class="meta" style="margin-top:4px">${esc(note)}</div>` : "";
+  return `<div class="sec"><h3>Realistic earning potential</h3>${fig}${noteHtml}</div>`;
+}
 function renderDetail(d) {
   const it = d.item, a = d.analysis;
   const opts = STATUSES.map(s => `<option value="${s}" ${s===it.personal_status?"selected":""}>${s}</option>`).join("");
@@ -356,7 +861,7 @@ function renderDetail(d) {
   return `<div class="phead">
       <button class="pclose" onclick="closeDetail()">×</button>
       <div style="font-weight:600;font-size:16px">${esc(it.title)}</div>
-      <div class="meta">${scoreCell(it.opportunity_score)} &nbsp; ${effortCell(it.est_hours,it.difficulty)} &nbsp; ${money(it.reward_usd,it.reward_inr,it.reward_amount,it.reward_currency)}</div>
+      <div class="meta">${scoreCell(it.opportunity_score)} &nbsp; ${effortCell(it.est_hours,it.difficulty)} &nbsp; ${money(it.reward_usd,it.reward_inr,it.reward_amount,it.reward_currency)}${it.valuation_amount != null ? " &nbsp; " + valuation(it.valuation_amount, it.valuation_currency) : ""}</div>
       <div style="margin-top:6px">${tags(it.signals, it.domains)}</div>
     </div>
     <div class="pbody">
@@ -365,6 +870,7 @@ function renderDetail(d) {
         <a class="gobtn" href="${esc(it.canonical_url)}" target="_blank" rel="noopener">Open original ↗</a>
         <select class="status">${opts}</select>
       </div></div>
+      ${earningLine(it, a)}
       ${a ? `
         <div class="sec"><h3>What to build</h3><div>${esc(a.what_to_build||a.problem||"")}</div></div>
         ${a.problem && a.problem!==a.what_to_build ? `<div class="sec"><h3>Problem</h3><div>${esc(a.problem)}</div></div>`:""}
@@ -386,7 +892,10 @@ async function setStatus(id, status) {
   await fetch(`/api/items/${id}/status`, {
     method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({status}) });
 }
-function refresh() { state.view==="radar" ? loadRadar() : loadRecs(); }
+function refresh() {
+  if (state.section === "jobs") { loadJobs(); return; }
+  state.view === "radar" ? loadRadar() : loadRecs();
+}
 
 // ── wiring ─────────────────────────────────────────────────────────────────
 document.querySelectorAll(".viewbtn").forEach(b => b.onclick = () => {
@@ -396,6 +905,17 @@ document.querySelectorAll(".viewbtn").forEach(b => b.onclick = () => {
   g("recs").style.display  = state.view==="recs"  ? "" : "none";
   refresh();
 });
+// Section switch (Ideas · Competitions · Jobs) — the top-level axis.
+document.querySelectorAll(".secbtn").forEach(b => b.onclick = () => switchSection(b.dataset.section));
+// Layout toggle — idea-card Feed (default) vs the compact Table.
+function setLayout(layout) {
+  state.layout = layout;
+  g("lt-feed").classList.toggle("active", layout === "feed");
+  g("lt-table").classList.toggle("active", layout === "table");
+  loadRadar();
+}
+g("lt-feed").onclick  = () => setLayout("feed");
+g("lt-table").onclick = () => setLayout("table");
 g("sort").onchange       = e => { state.sort = e.target.value; loadRadar(); };
 g("min_score").oninput   = e => { state.min_score = e.target.value; loadRadar(); };
 g("max_hours").oninput   = e => { state.max_hours = e.target.value; loadRadar(); };
@@ -405,6 +925,23 @@ g("status").onchange     = e => { state.status = e.target.value; loadRadar(); };
 g("show_hidden").onchange = e => { state.show_hidden = e.target.checked; loadRadar(); };
 g("scrim").onclick = closeDetail;
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDetail(); });
+
+// Export: build same params as the current view and navigate to the CSV endpoint.
+g("export-btn").onclick = () => {
+  const p = new URLSearchParams();
+  if (state.section) p.set("section", state.section);
+  if (state.signal) p.set("signal", state.signal);
+  if (state.domain) p.set("domain", state.domain);
+  if (state.build_type) p.set("build_type", state.build_type);
+  if (state.sort) p.set("sort", state.sort);
+  if (state.min_score) p.set("min_score", state.min_score);
+  if (state.max_hours) p.set("max_hours", state.max_hours);
+  if (state.difficulty) p.set("difficulty", state.difficulty);
+  if (state.currency) p.set("currency", state.currency);
+  if (state.status) p.set("status", state.status);
+  if (state.show_hidden) p.set("show_hidden", "true");
+  window.location.href = "/api/items/export?" + p.toString();
+};
 
 // ── run controls: scrape / analyze / rescore, driven from the page ───────────
 // POST /api/run kicks off a background run on the server; we then poll
@@ -419,7 +956,8 @@ function renderRun(st) {
   const el = g("runstatus"); el.className = "runstatus";
   if (st.running) {
     setRunning(true);
-    const step = RUN_LABELS[st.step] || st.step || "Working";
+    let step = RUN_LABELS[st.step] || st.step || "Working";
+    if (state.section === "jobs" && st.step === "analyze") step = "Matching jobs to your résumé";
     const last = st.log && st.log.length ? st.log[st.log.length - 1] : "";
     el.innerHTML = `<span class="spin"></span> ${esc(step)}… <span class="runlog">${esc(last)}</span>`;
   } else {
@@ -455,8 +993,9 @@ async function runJob(steps) {
   const sources = getCheckedSources();
   // Only pass sources and scan_limit for scrape-including runs; analyze/rescore ignore them.
   const hasScrape = steps.includes("scrape");
-  const body = { steps, ...(hasScrape && scan_limit ? { scan_limit } : {}),
-                          ...(hasScrape && sources ? { sources } : {}) };
+  const body = { steps, section: state.section,
+                 ...(hasScrape && scan_limit ? { scan_limit } : {}),
+                 ...(hasScrape && sources ? { sources } : {}) };
   let res;
   try {
     res = await fetch("/api/run", { method:"POST", headers:{"Content-Type":"application/json"},
@@ -473,8 +1012,9 @@ document.addEventListener("click", () => g("src-pop").classList.remove("open"));
 
 function getCheckedSources() {
   const checked = [...document.querySelectorAll(".src-cb:checked")].map(cb => cb.value);
-  // If all 4 checked, pass null so the backend uses its full default list (includes future sources).
-  // If a subset is checked, send that subset explicitly.
+  // All boxes checked → pass null so the backend runs its full default list (any future/off-by-
+  // default source like Remotive self-skips when unconfigured). A subset → send it explicitly.
+  // Remotive's placeholder has no .src-cb class, so it never affects this count.
   const all = [...document.querySelectorAll(".src-cb")].map(cb => cb.value);
   return checked.length === all.length ? null : checked;
 }
@@ -484,6 +1024,8 @@ g("run-scrape").onclick  = () => runJob(["scrape"]);
 g("run-analyze").onclick = () => runJob(["analyze"]);
 g("run-rescore").onclick = () => runJob(["rescore"]);
 
+rebuildSources(state.section);  // populate the source popover for the default (Ideas) section
+setupJobsUI();                  // wire the Jobs résumé panel + filter controls (once)
 loadRadar();
 pollRun();  // sync to any run already in progress (e.g. started before a reload)
 </script>

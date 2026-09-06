@@ -36,6 +36,7 @@ REWARD_RANK = 2         # dedicated prize field > GitHub's title-parsed reward (
 class KaggleSource(Source):
     name = "kaggle"
     default_category = "competition"
+    section = "competitions"
 
     def __init__(
         self,

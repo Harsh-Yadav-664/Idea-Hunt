@@ -6,6 +6,14 @@ python-dotenv>=1.0
 # import uvicorn lazily — but installed here so the UI works out of the box.
 fastapi>=0.110
 uvicorn>=0.29
+# python-multipart backs FastAPI's multipart/form-data parsing — needed only by the
+# Wave 7 résumé PDF upload endpoint (POST /api/profile/resume). FastAPI imports it lazily,
+# so the rest of the app runs without it; installed here so the upload works out of the box.
+python-multipart>=0.0.9
+
+# Wave 7 (jobs): résumé PDF → text extraction for the profile panel. Imported lazily in
+# app/resume.py, so scrape/analyze/serve all run without it until a PDF is actually uploaded.
+pypdf>=4
 
 # Dev / test only. §8 fuzzy dedup uses pure stdlib (Jaccard over title tokens), so
 # there is no rapidfuzz dependency — pytest is the single test-time package.

@@ -12,6 +12,22 @@ one means adding an adapter here, not touching analyze.py.
 
 from __future__ import annotations
 
-from .base import LLMError, LLMProvider, extract_json, get_provider
+from .base import (
+    LLMError,
+    LLMProvider,
+    LLMRateLimitError,
+    MultiProvider,
+    extract_json,
+    get_provider,
+    get_provider_for,
+)
 
-__all__ = ["LLMError", "LLMProvider", "extract_json", "get_provider"]
+__all__ = [
+    "LLMError",
+    "LLMRateLimitError",
+    "LLMProvider",
+    "MultiProvider",
+    "extract_json",
+    "get_provider",
+    "get_provider_for",
+]

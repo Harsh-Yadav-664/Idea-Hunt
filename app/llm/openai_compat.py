@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .base import LLMError, LLMProvider, extract_json
+from .base import LLMError, LLMProvider, LLMRateLimitError, _is_rate_limit, extract_json
 
 
 @dataclass(frozen=True)
@@ -59,5 +59,8 @@ class OpenAICompatProvider(LLMProvider):
         except LLMError:
             raise
         except Exception as exc:  # network error, non-200, unexpected shape
+            if _is_rate_limit(exc):
+                # 429 / quota / transient overload → let MultiProvider fail over to the next one.
+                raise LLMRateLimitError(f"{self.name} rate-limited: {exc}") from exc
             raise LLMError(f"{self.name} request failed: {exc}") from exc
         return extract_json(content)

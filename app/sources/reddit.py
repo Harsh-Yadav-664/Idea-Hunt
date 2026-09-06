@@ -1,25 +1,29 @@
-"""Reddit market-demand source (re-scope Phase 3) — a feed of real build *requests*
-(r/forhire "[Hiring] build an n8n workflow — $100", r/automation "need someone to…"),
-not GitHub issues.
+"""Reddit market-demand source (re-scope Phase 3, Wave 3) — a feed of real build
+*requests* (r/forhire "[Hiring] build an n8n workflow — $100", r/automation "need
+someone to…"), not GitHub issues.
 
-Uses Reddit's **OAuth** API (`https://oauth.reddit.com`), not the anonymous
-`www.reddit.com/…/.json` endpoint. The anonymous endpoint is no longer dependable:
-Reddit's edge IP-blocks it with a 403 after only a handful of requests regardless of
-User-Agent, which is exactly the flaky/dead behaviour this project forbids. App-only
-OAuth (a free "script" app → client id + secret, `grant_type=client_credentials`) is
-the supported path and gives a reliable 100 req/min with no edge-blocking, with no user
-password involved. Credentials are optional at the process level: with either half blank
-the source prints a one-line notice and yields nothing (like Kaggle), so a run without
-Reddit creds still works and is never polluted by 403s.
+**No API, no OAuth, no app registration.** Reddit publishes a public Atom feed for
+every listing at `https://www.reddit.com/r/<sub>/<listing>.rss`. That endpoint is served
+from Reddit's CDN and — unlike the anonymous `.json` API, which 403-blocks after a few
+calls — stays reachable as long as we send a descriptive, non-default `User-Agent` and
+poll politely (the pipeline's global request delay handles the pacing). Each sub is
+fetched independently and fails soft: a 403/404/429 on one sub yields nothing for it and
+never aborts the run, so a flaky sub can't produce dead links or kill the scan.
 
-The `new` listing keeps every permalink live (no dead 404s). Signal/domain tagging and
-the quality gate are NOT done here — that's the classifier's job in the pipeline seam.
-This source only normalises Reddit's shape into a RawItem and parses any reward from the
-title/body/flair; the classifier then drops "[For Hire] logo design" as off-scope.
+Per the Wave-3 money model, a bare "$100" in a Reddit title/body is **not** a trustworthy
+earnable reward — the poster may be quoting what a finished tool *sold* for, or a budget
+that's already spoken for. So free-text money seeds `valuation_amount` (grey market
+evidence, `reward_rank=0`); the Phase-8 AI decides earnable-vs-valuation later. Signal/
+domain tagging and the quality gate are the classifier's job in the pipeline seam — this
+source only normalises Reddit's Atom shape into RawItems.
 """
 
 from __future__ import annotations
 
+import html
+import re
+import sys
+import xml.etree.ElementTree as ET
 from collections.abc import Iterator
 from datetime import datetime, timezone
 
@@ -28,13 +32,22 @@ import httpx
 from ..config import settings
 from ..models import RawItem
 from ..net import RateLimitedClient
-from ..rewards import parse_reward
+from ..rewards import parse_any_amount
 from .base import Source
 
 REDDIT_WEB = "https://www.reddit.com"
-OAUTH_API = "https://oauth.reddit.com"
-TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
 DESCRIPTION_MAX = 2000  # PRD §7: truncate raw description
+_NS = {"atom": "http://www.w3.org/2005/Atom"}
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _text(html_body: str | None) -> str:
+    """Reddit's <content> is escaped HTML — flatten it to plain text for the description."""
+    if not html_body:
+        return ""
+    t = html_body.replace("</p>", "\n").replace("<p>", "\n")
+    t = _TAG_RE.sub("", t)
+    return html.unescape(t).strip()
 
 
 class RedditSource(Source):
@@ -45,81 +58,67 @@ class RedditSource(Source):
         self._client = client or RateLimitedClient(settings.request_delay_seconds)
         self._owns_client = client is None
 
-    def _get_token(self) -> str | None:
-        """App-only OAuth token via client_credentials (no user password). One call per run;
-        returns None (with a printed reason) on any failure so fetch() can skip cleanly."""
-        try:
-            resp = httpx.post(
-                TOKEN_URL,
-                data={"grant_type": "client_credentials"},
-                auth=(settings.reddit_client_id, settings.reddit_client_secret),
-                headers={"User-Agent": settings.reddit_user_agent},
-                timeout=30.0,
-            )
-        except httpx.HTTPError as exc:
-            print(f"[scrape] source={self.name}: token request failed ({type(exc).__name__}: {exc})")
-            return None
-        if resp.status_code != 200:
-            print(f"[scrape] source={self.name}: token request returned {resp.status_code} — skipping")
-            return None
-        return resp.json().get("access_token")
-
     def fetch(self) -> Iterator[RawItem]:
-        if not (settings.reddit_client_id and settings.reddit_client_secret):
-            print(
-                f"[scrape] source={self.name}: no OAuth credentials "
-                f"(set REDDIT_CLIENT_ID/REDDIT_CLIENT_SECRET in .env) — skipping"
-            )
-            return
-        token = self._get_token()
-        if not token:
-            return
-
-        # bearer token + descriptive UA on every OAuth-API request.
+        seen: set[str] = set()  # dedup permalinks across subs (crossposts, multireddits)
         headers = {
-            "Authorization": f"bearer {token}",
             "User-Agent": settings.reddit_user_agent,
-            "Accept": "application/json",
+            "Accept": "application/atom+xml",
         }
         try:
             for sub in settings.reddit_subreddits:
-                url = f"{OAUTH_API}/r/{sub}/{settings.reddit_listing}"
-                data = self._client.get_json(
-                    url,
-                    headers=headers,
-                    params={"limit": settings.reddit_max_per_sub, "raw_json": 1},
-                )
-                children = (data.get("data") or {}).get("children") or []
-                for child in children:
-                    item = self._to_item(child.get("data") or {})
+                url = f"{REDDIT_WEB}/r/{sub}/{settings.reddit_listing}.rss"
+                # get_text returns "" on 401/403/404/410 (fail-soft) and retries 429/5xx.
+                # A persistent 429 after those retries still raises, though — and Reddit
+                # throttles by IP, so once one sub is limited the rest will be too. Catch it,
+                # never abort the run (the documented contract), and stop hammering the others.
+                try:
+                    body = self._client.get_text(
+                        url, headers=headers, params={"limit": settings.reddit_max_per_sub}
+                    )
+                except httpx.HTTPStatusError as exc:
+                    print(f"[reddit] throttled at r/{sub} (HTTP {exc.response.status_code}); "
+                          f"skipping Reddit this scan", file=sys.stderr)
+                    return
+                except httpx.HTTPError as exc:  # transient network error on this sub — skip it
+                    print(f"[reddit] r/{sub} fetch failed ({type(exc).__name__}); skipping",
+                          file=sys.stderr)
+                    continue
+                if not body:
+                    continue
+                try:
+                    root = ET.fromstring(body)
+                except ET.ParseError:
+                    continue  # malformed feed for this sub — skip it, keep the others
+                count = 0
+                for entry in root.findall("atom:entry", _NS):
+                    if count >= settings.reddit_max_per_sub:
+                        break
+                    item = self._to_item(entry, sub, seen)
                     if item is not None:
+                        count += 1
                         yield item
         finally:
             if self._owns_client:
                 self._client.close()
 
-    def _to_item(self, post: dict) -> RawItem | None:
-        if post.get("stickied") or post.get("over_18"):
-            return None  # pinned mod posts / NSFW are never build opportunities
-        permalink = post.get("permalink")
-        title = (post.get("title") or "").strip()
-        if not permalink or not title:
+    def _to_item(self, entry: ET.Element, sub: str, seen: set[str]) -> RawItem | None:
+        link_el = entry.find("atom:link", _NS)
+        url = (link_el.get("href") if link_el is not None else "") or ""
+        title = (self._el_text(entry, "atom:title") or "").strip()
+        if not url or not title or url in seen:
             return None
-        url = REDDIT_WEB + permalink
+        seen.add(url)
 
-        body = post.get("selftext") or None
-        if body:
-            body = body[:DESCRIPTION_MAX]
+        body = _text(self._el_text(entry, "atom:content"))[:DESCRIPTION_MAX] or None
 
-        flair = post.get("link_flair_text")
-        tags = [t for t in (post.get("subreddit"), flair) if t]
+        author_el = entry.find("atom:author/atom:name", _NS)
+        author = (author_el.text or "").strip() if author_el is not None else ""
+        tags = [t for t in (f"r/{sub}", author) if t]
 
-        amount, currency, reward_text = parse_reward(title, body or "", flair or "")
+        # Free-text money → valuation (grey), never an earnable reward (Wave-3 money model).
+        amount, currency, reward_text = parse_any_amount(title, body or "")
 
-        created = post.get("created_utc")
-        posted = None
-        if isinstance(created, (int, float)):
-            posted = datetime.fromtimestamp(created, tz=timezone.utc).isoformat(timespec="seconds")
+        posted = self._el_text(entry, "atom:published") or self._el_text(entry, "atom:updated")
 
         return RawItem(
             source_name=self.name,
@@ -130,9 +129,15 @@ class RedditSource(Source):
             description=body,
             raw_tags=tags,
             raw_reward_text=reward_text,
-            reward_amount=amount,
-            reward_currency=currency,
-            # Reward parsed from free text → least-reliable tier, same as GitHub (§8 step 2).
-            reward_rank=1 if amount is not None else 0,
-            posted_date=posted,
+            valuation_amount=amount,
+            valuation_currency=currency,
+            reward_rank=0,   # free-text amount is market evidence, not a confirmed reward
+            posted_date=posted or None,
         )
+
+    @staticmethod
+    def _el_text(el: ET.Element, tag: str) -> str | None:
+        child = el.find(tag, _NS)
+        if child is not None and child.text:
+            return child.text.strip()
+        return None

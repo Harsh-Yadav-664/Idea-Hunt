@@ -27,6 +27,7 @@ from . import db
 from .config import settings
 from .models import RawItem
 from .net import RateLimitedClient
+from .rewards import parse_valuation
 
 # The currencies we can price. Deliberately tied to what rewards.parse_reward can emit
 # (USD/INR/EUR/GBP) — a constant next to the code that depends on it, not a config knob.
@@ -55,8 +56,17 @@ class CurrencyConverter:
     # ── public API ───────────────────────────────────────────────────────────────
 
     def enrich(self, item: RawItem) -> RawItem:
-        """Set item.reward_usd / reward_inr from its raw reward. Returns the same item."""
+        """Set item.reward_usd / reward_inr from its raw reward, and populate valuation fields.
+        Returns the same item."""
         item.reward_usd, item.reward_inr = self.convert(item.reward_amount, item.reward_currency)
+        # Parse valuation context ("sold for $X", "ARR $Xk") from title + description.
+        # These are kept in separate columns — never treated as earnable rewards.
+        if item.valuation_amount is None:  # sources can pre-fill this; don't overwrite
+            val_amount, val_currency, _ = parse_valuation(
+                item.title, item.description, " ".join(item.raw_tags or [])
+            )
+            item.valuation_amount = val_amount
+            item.valuation_currency = val_currency
         return item
 
     def convert(self, amount: float | None, currency: str | None) -> tuple[float | None, float | None]:

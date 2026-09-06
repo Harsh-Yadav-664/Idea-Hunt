@@ -29,14 +29,15 @@ def conn():
 
 def add(conn, *, title, category="opensource", reward_currency=None, reward_usd=None,
         reward_inr=None, personal_status="new", listing_status="open",
-        last_seen=NEW, sources=("github",)):
+        last_seen=NEW, sources=("github",), is_opportunity=1):
     canonical = "https://example.com/" + title.replace(" ", "-").lower()
     iid = conn.execute(
         """INSERT INTO items (canonical_url, title, category, reward_currency, reward_usd,
-             reward_inr, first_seen_at, last_seen_at, personal_status, listing_status)
-           VALUES (?,?,?,?,?,?,?,?,?,?)""",
+             reward_inr, first_seen_at, last_seen_at, personal_status, listing_status,
+             is_opportunity)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
         (canonical, title, category, reward_currency, reward_usd, reward_inr,
-         last_seen, last_seen, personal_status, listing_status),
+         last_seen, last_seen, personal_status, listing_status, is_opportunity),
     ).lastrowid
     for s in sources:
         conn.execute(
@@ -61,7 +62,8 @@ def test_sorts_by_reward_usd_desc_nulls_last(conn):
     add(conn, title="small", reward_usd=100.0)
     add(conn, title="big", reward_usd=5000.0)
     add(conn, title="unpriced", reward_usd=None)
-    assert [r["title"] for r in db.list_items(conn)] == ["big", "small", "unpriced"]
+    # Wave 6 made "radar" (approved-first) the default sort, so name the reward sort under test.
+    assert [r["title"] for r in db.list_items(conn, sort="reward")] == ["big", "small", "unpriced"]
 
 
 def test_category_min_usd_and_currency_filters(conn):
@@ -69,10 +71,10 @@ def test_category_min_usd_and_currency_filters(conn):
     add(conn, title="rich bounty", category="paid-bounty", reward_currency="USD", reward_usd=900.0)
     add(conn, title="rupee gig", category="paid-bounty", reward_currency="INR", reward_usd=12.0)
 
-    assert [r["title"] for r in db.list_items(conn, category="paid-bounty")] == \
+    assert [r["title"] for r in db.list_items(conn, category="paid-bounty", sort="reward")] == \
         ["rich bounty", "cheap bounty", "rupee gig"]
     assert {r["title"] for r in db.list_items(conn, min_usd=100)} == {"rich bounty"}
-    assert [r["title"] for r in db.list_items(conn, currency="usd")] == ["rich bounty", "cheap bounty"]
+    assert [r["title"] for r in db.list_items(conn, currency="usd", sort="reward")] == ["rich bounty", "cheap bounty"]
 
 
 def test_category_counts_respect_hiding(conn):

@@ -10,6 +10,12 @@ rather than "$100" in the title:
     USD 100   usd-100                      (code then amount)
 
 Whichever match comes first wins.
+
+Two public functions:
+  parse_reward()     — earnable project/bounty prices only (competition prizes, freelance
+                       budgets, GitHub bounty labels). Skips salary and valuation context.
+  parse_valuation()  — reference/historical business figures only ("sold for $50k",
+                       "ARR $10k"). Stored separately; never treated as an earnable reward.
 """
 
 from __future__ import annotations
@@ -50,11 +56,31 @@ _SALARY_CTX_RE = re.compile(
     re.IGNORECASE,
 )
 
+# ── Valuation context: amounts that are reference/historical figures, NOT earnable ──────
+# "sold for $50k", "acquired for $2M", "raised $500k", "valued at $1M", "worth $X",
+# "ARR of $10k", "MRR $5k", "$10k/mo revenue", "bootstrapped to $X", "grew to $X",
+# "funded at $X", "exit at $X".  These are business-context numbers — interesting as
+# *valuation* signal but must NOT be stored as earnable project rewards.
+_VALUATION_CTX_RE = re.compile(
+    r"sold\s+(?:it\s+)?for|acquired\s+for|raised|valued\s+at|\bworth\b"
+    r"|\bARR\b|\bMRR\b|revenue\s+of|monthly\s+revenue|annual\s+revenue"
+    r"|bootstrapped\s+to|grew\s+to|grew\s+(?:it\s+)?to|funded|valuation"
+    r"|exit\s+(?:at|for)|acquisition\s+(?:at|for)|profit\s+of"
+    r"|makes?\s+\$|earning\s+\$|earn(?:ed|ing)\s+\$|generates?\s+\$",
+    re.IGNORECASE,
+)
+
 
 def _is_salary_context(text: str, start: int, end: int) -> bool:
     """True if the money match at [start:end] is framed as employment compensation."""
     window = text[max(0, start - 28):end + 18]
     return bool(_SALARY_CTX_RE.search(window))
+
+
+def _is_valuation_context(text: str, start: int, end: int) -> bool:
+    """True if the money match is a reference/historical business figure, not a bounty."""
+    window = text[max(0, start - 40):end + 20]
+    return bool(_VALUATION_CTX_RE.search(window))
 
 
 # Below these per-currency floors, a number in free text is almost never a *build reward* —
@@ -67,12 +93,13 @@ def _is_salary_context(text: str, start: int, end: int) -> bool:
 _MIN_REWARD: dict[str, float] = {"USD": 20.0, "EUR": 20.0, "GBP": 20.0, "INR": 1500.0}
 
 
-def parse_reward(*texts: str | None) -> tuple[float | None, str | None, str | None]:
-    """Return (amount, currency_code, matched_text) for the first *project* price found.
-
-    Salary/wage/compensation figures are skipped (employment pay is not a build reward).
-    Returns (None, None, None) when nothing looks like a project/product/bounty price.
-    """
+def _parse_first_amount(
+    *texts: str | None,
+    skip_salary: bool = True,
+    skip_valuation: bool = True,
+    require_valuation: bool = False,
+) -> tuple[float | None, str | None, str | None]:
+    """Shared scanner used by both parse_reward() and parse_valuation()."""
     for text in texts:
         if not text:
             continue
@@ -91,11 +118,52 @@ def parse_reward(*texts: str | None) -> tuple[float | None, str | None, str | No
             if suffix:
                 amount *= _MULTIPLIER[suffix.lower()]
             if amount <= 0:
-                continue  # "$0" / "0 USD" is not a reward — keep scanning
+                continue
             if amount < _MIN_REWARD.get(currency, 0.0):
-                continue  # too small to be a credible build reward (prose price/version)
-            if _is_salary_context(text, m.start(), m.end()):
-                continue  # employment pay, not a project price — keep scanning
+                continue
+            if skip_salary and _is_salary_context(text, m.start(), m.end()):
+                continue
+            is_val_ctx = _is_valuation_context(text, m.start(), m.end())
+            if require_valuation and not is_val_ctx:
+                continue
+            if skip_valuation and is_val_ctx:
+                continue
             return amount, currency, m.group(0).strip()
 
     return None, None, None
+
+
+def parse_reward(*texts: str | None) -> tuple[float | None, str | None, str | None]:
+    """Return (amount, currency_code, matched_text) for the first *earnable* project price.
+
+    Salary/wage/compensation figures are skipped (employment pay is not a build reward).
+    Valuation/historical amounts ("sold for $X", "ARR $Xk") are also skipped — those are
+    stored separately via parse_valuation(). Returns (None, None, None) when nothing looks
+    like an earnable project/product/bounty price.
+    """
+    return _parse_first_amount(*texts, skip_salary=True, skip_valuation=True)
+
+
+def parse_valuation(*texts: str | None) -> tuple[float | None, str | None, str | None]:
+    """Return (amount, currency_code, matched_text) for the first *reference valuation* found.
+
+    Specifically targets amounts framed as historical or business-context figures:
+    "sold for $50k", "ARR $10k/mo", "raised $500k", "valued at $2M", etc.
+    These are NOT earnable rewards — they are signals about the market value of a
+    tool/project type, useful as context but kept in a separate DB column.
+    Returns (None, None, None) when no valuation-context amount is found.
+    """
+    return _parse_first_amount(*texts, skip_salary=True, skip_valuation=False,
+                               require_valuation=True)
+
+
+def parse_any_amount(*texts: str | None) -> tuple[float | None, str | None, str | None]:
+    """Return (amount, currency_code, matched_text) for the first non-salary amount, whatever
+    its context. This is the Wave-3 default for *free-text* sources (HN/Reddit bodies, GitHub
+    titles): a bare "$100 to build X" is real money evidence but NOT a trustworthy earnable
+    reward, so it seeds `valuation_amount` (grey) and the AI decides earnable-vs-valuation later.
+    Only salary/wage figures are still skipped — employment pay is never money you earn by
+    building. Returns (None, None, None) when nothing money-shaped clears the per-currency floor.
+    """
+    return _parse_first_amount(*texts, skip_salary=True, skip_valuation=False,
+                               require_valuation=False)

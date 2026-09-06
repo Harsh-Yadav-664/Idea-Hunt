@@ -66,6 +66,8 @@ _BASE_SIGNAL: dict[str, str] = {
     "competition": "competition",
     "company-job": "company_requirement",
     "freelance-gig": "build_request",
+    "freelance": "build_request",
+    "showcase": "service_for_sale",   # ProductHunt-style launches: market evidence, never earnable
 }
 
 # Text patterns that reveal a market signal regardless of source (raw regex, IGNORECASE).
@@ -122,23 +124,27 @@ def _signals(item: RawItem, low: str) -> list[str]:
 
 
 def _relevance(domains: list[str], techs: list[str], signals: list[str],
-               reward: float | None) -> int:
+               reward: float | None, valuation: float | None = None) -> int:
     """Deterministic signal strength. Domains/technologies are the "is this a real technical
-    project?" mass; explicit demand/bounty signals and a priced reward amplify it strongly.
+    project?" mass; explicit demand/bounty signals and money evidence amplify it strongly.
 
-    Key change from v1: build_request / paid_bounty now add +4 (signal_boost) and a priced
-    reward adds +3 (reward_boost), so a short post with "SEEKING FREELANCER + $500 + n8n"
-    reliably outranks a longer post that merely mentions several tech keywords. An item with
-    no technical footprint at all only survives if it's an explicit *paid* build/competition
-    ask — otherwise it's noise and scores 0 (dropped by the pipeline gate)."""
+    build_request / paid_bounty / competition add +4 (signal_boost) and money evidence adds +3
+    (reward_boost), so a short post with "SEEKING FREELANCER + $500 + n8n" reliably outranks a
+    longer post that merely mentions several tech keywords. An item with no technical footprint
+    survives only if it's an explicit paid build/competition ask — otherwise it scores 0.
+
+    Wave 3: free-text amounts now land in `valuation` (grey), not `reward`. For *gating* we treat
+    either as "money is on the table" so those gigs rank exactly as they did when the same amount
+    was a reward — but scoring still reads only reward_usd, so this never inflates a score."""
     market = any(s in _MARKET_SIGNALS for s in signals)
+    money = reward if reward is not None else valuation
     base = 2 * len(domains) + len(techs)
     if base == 0:
-        return 3 if (reward is not None and market) else 0
-    # Explicit demand/bounty signals get a strong boost so paid project requests rise above
-    # keyword-match comments that happen to mention many domain words.
-    signal_boost = 4 if ("build_request" in signals or "paid_bounty" in signals) else 0
-    reward_boost = 3 if reward is not None else 0
+        return 3 if (money is not None and market) else 0
+    # Explicit demand/bounty/competition signals get a strong boost so paid project requests and
+    # real competitions rise above keyword-match comments that happen to mention many domain words.
+    signal_boost = 4 if any(s in signals for s in ("build_request", "paid_bounty", "competition")) else 0
+    reward_boost = 3 if money is not None else 0
     return base + signal_boost + reward_boost
 
 
@@ -156,19 +162,130 @@ _SOURCE_MIN_CHARS: dict[str, int] = {
 
 
 def is_too_vague(item: RawItem) -> bool:
-    """Return True if the item is probably noise: too short AND carries no reward.
+    """Return True if the item is probably noise: too short AND carries no money evidence.
 
     Called by the pipeline *after* enrich() so source_name is available, but *before*
     the relevance gate so we never waste time computing relevance on clear garbage.
-    Rule: if an explicit reward_amount was parsed, ALWAYS return False — even a two-word
-    post with a real bounty price is a legitimate signal worth keeping."""
-    if item.reward_amount is not None:
-        return False  # reward present → never filter on length
+    Rule: if any money was parsed — an earnable reward OR a free-text valuation — ALWAYS
+    return False. Even a two-word post with a real budget is a legitimate signal worth
+    keeping, and Wave 3 routes free-text amounts to valuation, so both must bypass."""
+    if item.reward_amount is not None or item.valuation_amount is not None:
+        return False  # money evidence present → never filter on length
+    # A strong market signal is itself enough evidence to keep even a terse post: an explicit
+    # paid/build request or a real competition is exactly what the radar exists to surface, and
+    # (Wave 3) such gigs now carry their money in valuation — often only after the AI pass — so
+    # they must not be dropped on length first. Noise still can't sneak through: a signal-only
+    # post with no domain/tech scores 0 at the relevance gate and is dropped there instead.
+    if any(s in (item.signals or []) for s in ("build_request", "paid_bounty", "competition")):
+        return False
     min_chars = _SOURCE_MIN_CHARS.get(item.source_name, 50)
     if min_chars == 0:
         return False  # source opted out (Kaggle)
     combined = " ".join(p for p in (item.title, item.description) if p)
     return len(combined.strip()) < min_chars
+
+
+# ── Supply-side filter (Wave 4) — drop "for hire" ads / résumés before any token spend ──
+# The radar surfaces DEMAND (things people want built), not SUPPLY (freelancers advertising
+# themselves). Reddit's r/forhire carries both directions; HN filters its own "who wants to be
+# hired" thread at the source, but a stray "[FOR HIRE]" / "available for freelance work" post from
+# any source is pure noise here. These match self-offer phrasing ONLY, so a demand post ("[HIRING]
+# need an n8n build", "seeking a freelancer") is never caught — those stay build_request signals.
+_SEEKING_WORK_RE = re.compile(
+    r"\[\s*for\s*hire\s*\]"
+    r"|\bhire me\b"
+    r"|\bavailable for (?:hire|work|freelance|projects|new projects|new clients)\b"
+    r"|\bopen to work\b"
+    r"|\bseeking (?:work|a job|employment|clients|new clients|opportunities)\b"
+    r"|\blooking for work\b"
+    r"|\bwho wants to be hired\b",
+    re.IGNORECASE,
+)
+
+
+def is_seeking_work(item: RawItem) -> bool:
+    """True if the item is supply-side self-advertising (a freelancer/jobseeker offering their
+    own services), not a demand-side build request. Checked in the pipeline right after the vague
+    gate so we never spend a token trying to turn a résumé into a "project". Matches title +
+    description only — raw_tags can carry a source's own "forhire" subreddit label, which is a
+    board name, not the post's intent."""
+    text = " ".join(p for p in (item.title, item.description) if p)
+    return bool(_SEEKING_WORK_RE.search(text))
+
+
+# ── Deterministic noise filter (Wave 6) — "good results without analysis" ──────────────
+# The AI is no longer the visibility gate (Wave 5's is_opportunity=1 filter collapsed the feed to
+# 4 items); the feed now shows every stored non-noise item and the AI only HIGHLIGHTS the ones it
+# approves. So the junk the LLM used to reject — repo bug reports, docs/CI chores, support
+# questions, pure discussion — must be caught deterministically here instead, cheaply and reliably.
+# Two tiers:
+#   _NOISE_ANY_RE      applies to EVERY source: support/question/discussion framing that is never a
+#                      build opportunity ("how do I…", "[D]" discussion, "[Docs]", "anyone else").
+#   _NOISE_GITHUB_RE   GitHub-only: issue-tracker chores (bug reports, CI failures, refactors, typo
+#                      fixes, dependency bumps) that read as an "opportunity" nowhere but a repo.
+# A money/contest signal ALWAYS overrides both (never drop a paid ask — a "[Bug]" issue carrying a
+# $500 bounty is a real opportunity), mirroring the money bypass in is_too_vague / is_seeking_work.
+# (build_request is excluded — see _NOISE_OVERRIDE_SIGNALS.) Matches the TITLE only: descriptions are
+# noisy, and a clean title is the strongest cheap signal of a post's intent.
+_NOISE_ANY_RE = re.compile(
+    r"\[\s*d\s*\]"                          # r/MachineLearning [D] discussion tag
+    r"|\[\s*docs?\s*\]"                     # [Doc]/[Docs] documentation posts
+    r"|\[\s*discussion\s*\]"
+    r"|\[\s*(?:need\s+)?support\s*\]"       # [Support] / [Need support] help requests
+    r"|\[\s*q(?:uestion)?\s*\]"             # [Q] / [Question]
+    r"|\bhow do (?:i|you)\b"                # "how do I fix…" support questions
+    r"|\bwhy (?:doesn'?t|does not|isn'?t|won'?t|can'?t)\b"  # "why doesn't X work" support
+    r"|\bwhat should i (?:learn|use|do|study)\b"
+    r"|\bwtf is\b"
+    r"|\banyone else\b"                     # "anyone else seeing…" chatter
+    r"|\bbest (?:way|tool|tools|library|libraries|framework|resource|resources)\b",  # recommendation-seeking
+    re.IGNORECASE,
+)
+_NOISE_GITHUB_RE = re.compile(
+    r"\[\s*bug\s*\]"
+    r"|\[\s*quality\s*\]"
+    r"|\[\s*ci\s*\]"
+    r"|\bci (?:failed|failure|is failing|broken)\b"
+    r"|\btraceback\b"
+    r"|\bcrash(?:es|ing|ed)?\b"
+    r"|\bflaky\b"
+    r"|\brefactor(?:ing|ed)?\b"
+    r"|\bundocumented\b"
+    r"|\btypo\b"
+    r"|\bbump\b"                            # dependabot "bump X from 1.0 to 1.1"
+    r"|\bupdate(?:s)? dependenc(?:y|ies)\b"
+    r"|chore\(deps\)",
+    re.IGNORECASE,
+)
+
+# A signal in this set means "there's real MONEY/CONTEST demand here" — never noise, whatever the
+# title looks like (a "[Bug]" issue carrying a $500 bounty is a real opportunity). `paid` is set by
+# _signals whenever a reward was parsed. NOTE: `build_request` is deliberately NOT here — it's a
+# soft, inferred signal that the classifier over-applies to r/MachineLearning "[D]" discussion posts
+# ("WTF is a World Model? [D]", "Best ML papers… [D]"), so letting it override would re-admit exactly
+# the discussion junk this filter exists to drop. A genuine paid build ask also carries `paid`, and a
+# real build request with a clean (non-noisy) title matches no pattern here anyway — so money-only
+# override loses no true opportunity while closing the [D]-via-build_request leak.
+_NOISE_OVERRIDE_SIGNALS = ("paid_bounty", "competition", "paid")
+
+
+def is_noise(title: str, signals: list[str] | None = None, source_name: str = "") -> bool:
+    """True if the item is deterministic junk that should never reach the feed — the categories the
+    (now advisory-only) LLM used to reject: repo bug/CI/chore issues, docs, support questions, pure
+    discussion. Wave 6 makes THIS the real visibility gate, so it must be reliable and cheap.
+
+    A MONEY/contest signal (paid / paid_bounty / competition) always wins (never drop a paid ask),
+    matching the money bypass in is_too_vague/is_seeking_work. `build_request` intentionally does NOT
+    override (see _NOISE_OVERRIDE_SIGNALS). `source_name` gates the GitHub-only issue-tracker patterns
+    so they don't nuke a legitimately "[bug]"-titled Reddit request."""
+    if any(s in (signals or []) for s in _NOISE_OVERRIDE_SIGNALS):
+        return False
+    text = title or ""
+    if _NOISE_ANY_RE.search(text):
+        return True
+    if source_name == "github" and _NOISE_GITHUB_RE.search(text):
+        return True
+    return False
 
 
 def enrich(item: RawItem) -> None:
@@ -180,7 +297,10 @@ def enrich(item: RawItem) -> None:
     item.domains = _hits(low, _DOMAIN_RES)
     item.technologies = _hits(low, _TECH_RES)
     item.signals = _signals(item, low)
-    item.relevance = _relevance(item.domains, item.technologies, item.signals, item.reward_amount)
+    item.relevance = _relevance(
+        item.domains, item.technologies, item.signals,
+        item.reward_amount, item.valuation_amount,
+    )
 
 
 def relevance_of(
@@ -189,10 +309,12 @@ def relevance_of(
     technologies: list[str],
     signals: list[str],
     reward_amount: float | None,
+    valuation_amount: float | None = None,
 ) -> int:
     """Re-derive an item's relevance from its already-stored classification.
 
     Same formula `enrich` uses at ingest, exposed for the Phase 8 analyzer: it decides
     which stored items clear the (higher) `LLM_MIN_RELEVANCE_TO_ANALYZE` bar before
-    spending a token, without re-running the full keyword pass over the text."""
-    return _relevance(domains, technologies, signals, reward_amount)
+    spending a token, without re-running the full keyword pass over the text. Passing
+    valuation keeps free-text gigs (whose money now sits in valuation) analysis-eligible."""
+    return _relevance(domains, technologies, signals, reward_amount, valuation_amount)

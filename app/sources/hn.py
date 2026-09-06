@@ -32,7 +32,7 @@ from collections.abc import Iterator
 from ..config import settings
 from ..models import RawItem
 from ..net import RateLimitedClient
-from ..rewards import parse_reward
+from ..rewards import parse_any_amount
 from .base import Source
 
 SEARCH = "https://hn.algolia.com/api/v1/search"                 # by relevance
@@ -205,7 +205,11 @@ class HackerNewsSource(Source):
     def _to_item(self, *, oid: str, title: str, body: str | None,
                  tags: list[str], posted: str | None) -> RawItem | None:
         url = HN_ITEM + str(oid)  # canonical identity = the HN permalink (always live)
-        amount, currency, reward_text = parse_reward(title, body or "")
+        # Everything on HN is free text (Ask/Show posts, hiring-thread comments). Under the
+        # Wave-3 money model a bare "$2k" here is market evidence, not a confirmed earnable
+        # reward — someone quoting what a tool sold for reads identically to a real budget —
+        # so it seeds valuation (grey, rank 0) and the AI decides earnable-vs-valuation later.
+        amount, currency, reward_text = parse_any_amount(title, body or "")
         return RawItem(
             source_name=self.name,
             source_url=url,
@@ -215,9 +219,8 @@ class HackerNewsSource(Source):
             description=body,
             raw_tags=tags,
             raw_reward_text=reward_text,
-            reward_amount=amount,
-            reward_currency=currency,
-            # Reward parsed from free text → least-reliable tier (§8 step 2), same as GitHub.
-            reward_rank=1 if amount is not None else 0,
+            valuation_amount=amount,
+            valuation_currency=currency,
+            reward_rank=0,   # free-text money is valuation, never an earnable reward
             posted_date=posted,
         )

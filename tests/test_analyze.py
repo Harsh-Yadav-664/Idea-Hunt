@@ -25,7 +25,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import db, recommend, scoring
+from app import classify, db, recommend, scoring
 from app.analyze import OpportunityAnalyzer
 from app.llm import get_provider
 from app.llm.openai_compat import ENDPOINTS, OpenAICompatProvider
@@ -91,8 +91,11 @@ def add(conn, *, title="Build a thing", category="opensource", description="Need
         signals=None, domains=None, technologies=None, reward_amount=None, reward_currency=None,
         reward_usd=None, opportunity_score=None, est_hours=None, difficulty=None, problem=None,
         analysis_json=None, analyzed_at=None, personal_status="new", listing_status="open",
-        posted_date=None, possible_duplicate_of=None, url=None) -> int:
-    """Insert one item straight into the DB (bypassing the ingest pipeline) and return its id."""
+        posted_date=None, possible_duplicate_of=None, url=None, is_opportunity=1) -> int:
+    """Insert one item straight into the DB (bypassing the ingest pipeline) and return its id.
+
+    `is_opportunity` defaults to 1 (visible) so the legacy filter tests see their rows; pass 0
+    (AI-rejected) or None (unanalyzed) to exercise the Wave 5 hide-by-default behaviour."""
     def dump(v):
         return _dumps(v) if v is not None else None
 
@@ -102,12 +105,14 @@ def add(conn, *, title="Build a thing", category="opensource", description="Need
              (canonical_url, title, category, reward_amount, reward_currency, reward_usd,
               description, signals, domains, technologies, problem, opportunity_score,
               est_hours, difficulty, analysis_json, analyzed_at, posted_date,
-              first_seen_at, last_seen_at, personal_status, listing_status, possible_duplicate_of)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+              first_seen_at, last_seen_at, personal_status, listing_status,
+              possible_duplicate_of, is_opportunity)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (url or f"https://example.com/{title}".replace(" ", "-"), title, category,
          reward_amount, reward_currency, reward_usd, description, dump(signals), dump(domains),
          dump(technologies), problem, opportunity_score, est_hours, difficulty, analysis_json,
-         analyzed_at, posted_date, now, now, personal_status, listing_status, possible_duplicate_of),
+         analyzed_at, posted_date, now, now, personal_status, listing_status,
+         possible_duplicate_of, is_opportunity),
     )
     conn.commit()
     return int(cur.lastrowid)
@@ -144,6 +149,7 @@ def test_analyze_writes_fields_and_autoscores(conn):
     assert row["difficulty"] == "easy"
     assert row["analyzed_at"] is not None
     assert row["opportunity_score"] and row["opportunity_score"] > 0
+    assert row["is_opportunity"] == 1  # Wave 5: the keep verdict is lifted to its own column
 
     blob = json.loads(row["analysis_json"])
     assert blob["is_opportunity"] is True
@@ -174,9 +180,10 @@ def test_analyze_skips_malformed_positive_reply(conn):
 
 def test_analyze_stores_negative_verdict(conn):
     """A confident is_opportunity=false reply (empty build spec, exactly as the prompt instructs
-    for a finished product / job / off-topic post) is a completed judgment, NOT a failure: the
-    item is analyzed + stored (so it's never re-sent), carries the model's reason, and is kept
-    out of every recommendation bucket."""
+    for a bug report / support question / finished product / job / off-topic post) is a completed
+    judgment, NOT a failure: the item is analyzed + stored (so it's never re-sent), carries the
+    model's reason, is kept out of every recommendation bucket, and — Wave 5 — is hidden from the
+    default feed via its own column while still visible in the show_hidden debug view."""
     iid = add(conn, domains=["ai"])
     client = FakeLLMClient({"is_opportunity": False, "what_to_build": "", "problem": "",
                             "notes": "Describes an existing product, not a build request."})
@@ -187,10 +194,17 @@ def test_analyze_stores_negative_verdict(conn):
     assert stats["analyzed"] == 1 and stats["failed"] == 0
     row = db.get_item(conn, iid)
     assert row["analyzed_at"] is not None
+    assert row["is_opportunity"] == 0  # Wave 5: reject persisted to the column, not just the blob
     blob = json.loads(row["analysis_json"])
     assert blob["is_opportunity"] is False
     assert "existing product" in blob["problem"].lower()  # the model's reason is carried
     assert recommend.recommendations(conn, per_bucket=5) == []  # never "what to build next"
+    # Wave 6: a reject is NO LONGER hidden from the feed — it shows as a PLAIN (un-highlighted) card
+    # so the limit still fills; is_opportunity=0 only denies it the highlighted "vetted" tier. Only
+    # deterministic noise is hidden, and this item isn't noise. (show_hidden is still a superset.)
+    feed = {r["id"]: r for r in db.list_items(conn)}
+    assert iid in feed and feed[iid]["is_opportunity"] == 0
+    assert iid in {r["id"] for r in db.list_items(conn, show_hidden=True)}
 
 
 def test_get_provider_disabled_and_enabled_paths():
@@ -319,3 +333,127 @@ def test_detail_row_sources_and_siblings(conn):
     assert {s["source_name"] for s in sources} == {"Algora", "github"}
     assert any(s["raw_reward_text"] == "$500" for s in sources)
     assert {s["id"] for s in db.duplicate_siblings(conn, iid)} == {sib}
+
+
+# ── Wave 6: fill the limit — deterministic noise (not the LLM verdict) gates the feed ────
+
+def test_list_items_fills_limit_with_all_non_noise(conn):
+    """Wave 6 reverses Wave 5: the feed no longer hides on the LLM verdict — it shows EVERY non-noise
+    row so the limit is filled and the user self-selects. AI-approved (is_opportunity=1), AI-rejected
+    (0) and un-analyzed (NULL) all appear; only a deterministic-NOISE row (is_noise=1) is hidden, and
+    even that reappears under show_hidden. Category/facet badges track the visible (non-noise) set."""
+    keep = add(conn, title="keep", domains=["ai"], is_opportunity=1)
+    reject = add(conn, title="reject", domains=["ai"], is_opportunity=0)
+    unvetted = add(conn, title="unvetted", domains=["ai"], is_opportunity=None)
+    noise = add(conn, title="[Docs] fix a typo in the README", domains=["ai"], is_opportunity=None)
+    conn.execute("UPDATE items SET is_noise = 1 WHERE id = ?", (noise,))
+    conn.commit()
+
+    # Default feed: all three non-noise rows regardless of verdict; the noise row is gone.
+    assert {r["id"] for r in db.list_items(conn)} == {keep, reject, unvetted}
+    # show_hidden is the debug view — it reveals the noise row too.
+    assert {r["id"] for r in db.list_items(conn, show_hidden=True)} == {keep, reject, unvetted, noise}
+    # The approved row still carries its verdict so the frontend can pick the highlight tier.
+    by_id = {r["id"]: r for r in db.list_items(conn)}
+    assert by_id[keep]["is_opportunity"] == 1 and by_id[reject]["is_opportunity"] == 0
+    # Badges count the visible (non-noise) set by default, the full set under show_hidden.
+    assert db.category_counts(conn)["all"] == 3
+    assert db.category_counts(conn, show_hidden=True)["all"] == 4
+    assert db.facet_counts(conn)["total"] == 3
+    assert db.facet_counts(conn, show_hidden=True)["total"] == 4
+
+
+def test_feed_diversity_cap_backfills_to_fill_limit():
+    """Wave 6: _diversity still reserves slots for OTHER topics first (so a flood of n8n can't crowd
+    them out), but then BACKFILLS the remaining slots from the over-cap items instead of dropping
+    them — the feed must FILL the limit, not under-fill it. _primary_topic reads the MOST-SPECIFIC
+    domain, so an n8n item counts as n8n (never the generic 'automation' it's also tagged)."""
+    from app import api
+
+    items = [{"id": i, "domains": ["n8n", "automation"]} for i in range(20)]
+    items += [{"id": 100, "domains": ["ml"]}, {"id": 101, "domains": ["ai"]},
+              {"id": 102, "domains": ["cybersecurity"]}]
+
+    out = api._diversify(items, limit=10, max_share=0.3)
+    topics = [api._primary_topic(it) for it in out]
+    assert {"ml", "ai", "cybersecurity"} <= set(topics)   # other topics get their reserved slots FIRST
+    assert len(out) == 10                                  # the limit is FILLED (the Wave 6 goal)
+    assert topics.count("n8n") == 7                        # 3 reserved-cap + 4 backfilled to reach 10
+    assert api._primary_topic({"domains": ["n8n", "automation"]}) == "n8n"
+
+
+def test_migration_adds_and_backfills_is_opportunity():
+    """The additive migration: on a DB that predates the column it is added and backfilled from
+    each row's stored verdict — false→0, true→1, and a garbage/absent blob→1 (keep), so an
+    upgrade never silently hides a previously-visible item."""
+    c = sqlite3.connect(":memory:")
+    c.row_factory = sqlite3.Row
+    db.init_schema(c)  # current schema (already has the column)
+    rej = add(c, title="rej", analysis_json=_dumps({"is_opportunity": False}), analyzed_at=db.now_iso())
+    kep = add(c, title="kep", analysis_json=_dumps({"is_opportunity": True}), analyzed_at=db.now_iso())
+    junk = add(c, title="junk", analysis_json="{not valid json", analyzed_at=db.now_iso())
+
+    # Simulate a pre-Wave-5 DB, then re-run the migration.
+    c.execute("ALTER TABLE items DROP COLUMN is_opportunity")
+    c.commit()
+    db._migrate(c)
+
+    verdict = {r["id"]: r["is_opportunity"]
+               for r in c.execute("SELECT id, is_opportunity FROM items")}
+    assert verdict[rej] == 0
+    assert verdict[kep] == 1
+    assert verdict[junk] == 1  # malformed blob degrades to keep, never raises mid-migration
+    c.close()
+
+
+def test_is_noise_detector_flags_junk_spares_paid():
+    """classify.is_noise catches — deterministically, before any LLM — the junk the feed shouldn't
+    show: docs/discussion/support/question titles (source-agnostic) and GitHub issue-tracker cruft
+    (bug/CI/chore, github only). A money/build signal ALWAYS overrides, so a paid ask is never
+    dropped even when its title looks noisy."""
+    is_noise = classify.is_noise
+    # Source-agnostic noise (fires on any source).
+    assert is_noise("[Docs] document the config flags")
+    assert is_noise("[D] what tech stack do you use?")
+    assert is_noise("How do I center a div?")
+    assert is_noise("Best library for parsing PDFs?")
+    # GitHub-only issue-tracker noise: fires for github, spared elsewhere.
+    assert is_noise("[Bug] crash on startup", source_name="github")
+    assert is_noise("CI failed on main", source_name="github")
+    assert is_noise("chore(deps): bump lodash", source_name="github")
+    assert not is_noise("[Bug] crash on startup", source_name="reddit")  # not a github tracker
+    # Real build asks survive — nothing here is noise.
+    assert not is_noise("Build me an n8n pipeline that syncs Stripe to Sheets")
+    assert not is_noise("Looking for a Python script to rename files")
+    # A MONEY/contest signal beats a noisy-looking title (a bounty on a "[Docs]" issue is real).
+    assert not is_noise("[Docs] $500 to write our API reference", signals=["paid_bounty"])
+    assert not is_noise("How do I automate invoicing? (paying)", signals=["paid"])
+    # …but build_request does NOT override — it over-fires on r/ML "[D]" discussions, so it must not
+    # be able to rescue one (this is the leak Wave 6 closed).
+    assert is_noise("WTF is a World Model? [D]", signals=["build_request"])
+
+
+def test_migration_adds_and_backfills_is_noise():
+    """The Wave 6 additive migration mirrors Wave 5's: on a DB predating the column, is_noise is
+    added and BACKFILLED by running the deterministic detector over every stored row's title +
+    signals — so the legacy junk (docs/discussion) already sitting in the feed gets retro-hidden
+    without a re-scrape, while clean rows and paid asks (signal override) stay visible."""
+    c = sqlite3.connect(":memory:")
+    c.row_factory = sqlite3.Row
+    db.init_schema(c)  # current schema (already has the column)
+    docs = add(c, title="[Docs] tidy the README")
+    disc = add(c, title="[D] anyone else seeing this?")
+    real = add(c, title="Build a Shopify inventory sync tool")
+    paid = add(c, title="[Docs] rewrite our docs", signals=["paid_bounty"])  # override → not noise
+
+    # Simulate a pre-Wave-6 DB, then re-run the migration.
+    c.execute("ALTER TABLE items DROP COLUMN is_noise")
+    c.commit()
+    db._migrate(c)
+
+    flag = {r["id"]: r["is_noise"] for r in c.execute("SELECT id, is_noise FROM items")}
+    assert flag[docs] == 1
+    assert flag[disc] == 1
+    assert flag[real] == 0
+    assert flag[paid] == 0  # money/build signal overrides a noisy title, even in backfill
+    c.close()
