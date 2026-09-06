@@ -16,24 +16,88 @@ import sys
 
 from . import db
 from .pipeline import run as run_pipeline
+from .sources.adzuna import AdzunaSource
+from .sources.algora import AlgoraSource
+from .sources.arbeitnow import ArbeitnowSource
+from .sources.ats import AshbySource, GreenhouseSource, LeverSource
+from .sources.devpost import DevpostSource
 from .sources.github import GitHubSource
+from .sources.himalayas import HimalayasSource
 from .sources.hn import HackerNewsSource
+from .sources.jobscrape import CutshortSource, IndeedSource, NaukriSource, WellfoundSource
+from .sources.jooble import JoobleSource
 from .sources.kaggle import KaggleSource
+from .sources.linkedin import LinkedInSource
+from .sources.producthunt import ProductHuntSource
 from .sources.reddit import RedditSource
+from .sources.remoteok import RemoteOKSource
+from .sources.remotive import RemotiveSource
+from .sources.themuse import TheMuseSource
+from .sources.upwork import UpworkSource
 
-# Source registry — new sources register here. `scrape` runs all of them by default;
-# `scrape --sources hackernews` runs a subset. Sources needing creds (reddit, kaggle)
-# self-skip with a notice when their .env values are blank, so a no-config run still works.
+# Source registry — new sources register here. `scrape` runs the Ideas group by default;
+# `scrape --sources hackernews` runs a subset; `scrape --section competitions` runs a whole
+# section's group. Sources needing creds (kaggle/adzuna/jooble) or an opt-in
+# (remotive/upwork/linkedin/job_scrapers) self-skip with a notice when unconfigured, so a
+# no-config run still works.
 SOURCES = {
+    # Ideas
     "hackernews": HackerNewsSource,
     "reddit": RedditSource,
     "github": GitHubSource,
+    "upwork": UpworkSource,
+    "producthunt": ProductHuntSource,
+    "algora": AlgoraSource,
+    # Competitions
+    "devpost": DevpostSource,
     "kaggle": KaggleSource,
+    # Jobs — keyless APIs (always active)
+    "remoteok": RemoteOKSource,
+    "arbeitnow": ArbeitnowSource,
+    "themuse": TheMuseSource,
+    "himalayas": HimalayasSource,
+    "remotive": RemotiveSource,
+    # Jobs — ATS boards (curated slugs, no keys)
+    "greenhouse": GreenhouseSource,
+    "lever": LeverSource,
+    "ashby": AshbySource,
+    # Jobs — key-gated aggregators
+    "adzuna": AdzunaSource,
+    "jooble": JoobleSource,
+    # Jobs — opt-in / best-effort
+    "linkedin": LinkedInSource,
+    "naukri": NaukriSource,
+    "wellfound": WellfoundSource,
+    "cutshort": CutshortSource,
+    "indeed": IndeedSource,
+}
+
+# Wave 4 sections: the default scan hits Ideas only; Competitions and Jobs are opt-in scans that
+# each target their own source group (mirrors the DB `section` axis so a scan and its feed agree).
+IDEA_SOURCES = ["hackernews", "reddit", "github", "upwork", "producthunt", "algora"]
+COMPETITION_SOURCES = ["devpost", "kaggle"]
+JOB_SOURCES = [
+    # Keyless APIs — reliable, always active
+    "remoteok", "arbeitnow", "themuse", "himalayas", "remotive",
+    # ATS boards — keyless, fail-soft per slug
+    "greenhouse", "lever", "ashby",
+    # Key-gated aggregators — self-skip when keys absent
+    "adzuna", "jooble",
+    # Opt-in / best-effort — self-skip when disabled or Obscura absent
+    "linkedin", "naukri", "wellfound", "cutshort", "indeed",
+]
+SECTION_SOURCES = {
+    "ideas": IDEA_SOURCES,
+    "competitions": COMPETITION_SOURCES,
+    "jobs": JOB_SOURCES,
 }
 
 
 def cmd_scrape(args: argparse.Namespace) -> None:
-    names = args.sources or list(SOURCES)
+    if args.sources:
+        names = args.sources
+    else:
+        names = SECTION_SOURCES.get(getattr(args, "section", None) or "ideas", IDEA_SOURCES)
     unknown = [n for n in names if n not in SOURCES]
     if unknown:
         raise SystemExit(f"unknown source(s): {', '.join(unknown)}. known: {', '.join(SOURCES)}")
@@ -57,6 +121,15 @@ def cmd_analyze(args: argparse.Namespace) -> None:
     from .analyze import run_analysis
 
     run_analysis(limit=args.limit, force=args.force)
+
+
+def cmd_jobmatch(args: argparse.Namespace) -> None:
+    """Wave 7: rate stored job listings against the saved résumé (section='jobs' only). The Jobs
+    counterpart to `analyze` — own prompt, own write-back, no scoring. Self-disables cleanly when
+    no LLM provider+key is set (eligibility pre-filtering still ran at scrape time)."""
+    from .jobmatch import run_jobmatch
+
+    run_jobmatch(limit=args.limit, force=args.force)
 
 
 def cmd_rescore(args: argparse.Namespace) -> None:
@@ -156,7 +229,12 @@ def main() -> None:
 
     p_scrape = sub.add_parser("scrape", help="fetch from sources and store into the DB")
     p_scrape.add_argument(
-        "--sources", nargs="*", help=f"subset to run (default: all — {', '.join(SOURCES)})"
+        "--sources", nargs="*",
+        help=f"explicit source subset (overrides --section). known: {', '.join(SOURCES)}",
+    )
+    p_scrape.add_argument(
+        "--section", choices=list(SECTION_SOURCES),
+        help="scan a whole section's source group (default: ideas)",
     )
     p_scrape.set_defaults(func=cmd_scrape)
 
@@ -172,6 +250,15 @@ def main() -> None:
         "--force", action="store_true", help="re-analyze items even if already analyzed"
     )
     p_analyze.set_defaults(func=cmd_analyze)
+
+    p_jobmatch = sub.add_parser("jobmatch", help="rate stored jobs against your résumé (Wave 7)")
+    p_jobmatch.add_argument(
+        "--limit", type=int, help="max jobs to match this run (default: LLM_MAX_ANALYZE_PER_RUN)"
+    )
+    p_jobmatch.add_argument(
+        "--force", action="store_true", help="re-match jobs even if already matched"
+    )
+    p_jobmatch.set_defaults(func=cmd_jobmatch)
 
     p_rescore = sub.add_parser("rescore", help="recompute opportunity scores, no LLM (Phase 9)")
     p_rescore.set_defaults(func=cmd_rescore)

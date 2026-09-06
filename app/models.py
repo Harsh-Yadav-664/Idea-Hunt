@@ -20,6 +20,7 @@ class RawItem:
     # Content
     title: str
     default_category: str            # source default per §9; reward-first override is Phase 4
+    section: str = "ideas"           # top-level tab (Wave 4): ideas / competitions / jobs; set from the Source
     description: str | None = None   # raw source text, truncated (§7); None if the source gives none
     raw_tags: list[str] = field(default_factory=list)
 
@@ -35,6 +36,22 @@ class RawItem:
     # stage in the pipeline seam. Both stay None for non-monetary listings.
     reward_usd: float | None = None
     reward_inr: float | None = None
+
+    # Valuation: reference/historical business figure (e.g. "sold for $50k", "ARR $10k").
+    # Parsed separately by rewards.parse_valuation() — never an earnable reward, purely
+    # informational market-value context stored in its own DB columns.
+    valuation_amount: float | None = None
+    valuation_currency: str | None = None
+
+    # Jobs (Wave 7) — source-known facts a job posting carries that an idea/competition doesn't.
+    # All None on non-job sources (they simply never set them). Persisted to their own nullable
+    # `items` columns at ingest; the résumé matcher (jobmatch.py) may later refine work_mode /
+    # application_deadline from the description. Salary/stipend is NOT here — it rides
+    # valuation_amount/currency (a wage is never an earnable reward, per the money model).
+    company: str | None = None               # hiring company / org name
+    location: str | None = None              # posting location string (city / "Remote" / "India")
+    work_mode: str | None = None             # remote / hybrid / onsite (as the source states it)
+    application_deadline: str | None = None  # ISO date the listing closes, when the source gives one
 
     # Timing
     posted_date: str | None = None       # source's posting date (ISO string) if available

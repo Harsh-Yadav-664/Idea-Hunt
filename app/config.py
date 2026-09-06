@@ -87,6 +87,86 @@ class Settings:
     llm_api_key: str
     llm_max_analyze_per_run: int
     llm_min_relevance_to_analyze: int
+    llm_triage_enabled: bool        # opt-in: LLM yes/no quality gate during scrape
+    # Multi-provider / per-task model routing (Wave 3, §15): triage and analysis can run on
+    # different providers+models, each using its own key. All keys present in the env are
+    # loaded into provider_keys so get_provider_for(role) can pick the right one per task.
+    llm_triage_provider: str
+    llm_triage_model: str
+    llm_analyze_provider: str
+    llm_analyze_model: str
+    provider_keys: dict[str, str]
+    # Upwork RSS job feed (no auth required — public XML feed, silently skipped if quota hit)
+    upwork_queries: list[str]
+    upwork_max_per_query: int
+    # Devpost hackathons (Wave 3): keyless JSON, real cash-prize competitions.
+    devpost_max_pages: int
+    # ProductHunt (Wave 3): keyless Atom feed — market-evidence / inspiration, never earnable.
+    producthunt_max_items: int
+    producthunt_token: str
+    # Algora OSS bounties (Wave 3): no global feed — curate org slugs; best-effort HTML scrape.
+    algora_orgs: list[str]
+    algora_min_usd: float
+    algora_max_per_org: int
+    # Remotive remote jobs (Wave 3): keyless JSON, OFF by default — the future Jobs-tab seed.
+    remotive_enabled: bool
+    remotive_queries: list[str]
+    remotive_max_per_query: int
+    # GitHub quality gate (Wave 3): min stars (0 = off, avoids extra per-repo API calls).
+    github_min_stars: int
+    # Pipeline fairness (Wave 3): guarantee each source this many slots before the global cap.
+    scan_source_floor: int
+    # Wave 4 — AI-curated concurrent scan. How many analysis LLM calls run at once, and a
+    # per-provider minimum spacing between calls so a concurrent run stays under a provider's
+    # RPM ceiling (NVIDIA ≈ 40 rpm ⇒ 1.6s ≈ 37 rpm) instead of only reacting to 429s.
+    llm_analyze_concurrency: int
+    llm_min_interval_seconds: float
+    # Wave 4 — Upwork via the Obscura headless bridge. OFF until the binary exists (its public
+    # RSS is dead: 410/Cloudflare-403). obscura_bin overrides binary discovery in app/headless.py.
+    upwork_enabled: bool
+    obscura_bin: str
+    # Wave 5 — over-fetch → vet-all → show-only-approved. A scan STORES up to
+    # scan_overfetch_factor × the display cap (SCAN_ITEM_CAP), the analyzer vets that whole
+    # pool (bounded by llm_analyze_max_ceiling so a big over-fetch can't run away), and the feed
+    # shows ONLY the AI-approved items up to the display cap — fewer if fewer pass, never padded.
+    # feed_topic_max_share caps any single topic's share of the feed so no one topic (n8n) floods it.
+    scan_overfetch_factor: int
+    llm_analyze_max_ceiling: int
+    feed_topic_max_share: float
+    # Wave 7 job sources — keyless APIs
+    remoteok_max_items: int
+    arbeitnow_max_pages: int
+    arbeitnow_max_items: int
+    themuse_categories: list[str]    # e.g. ["Software Engineering", "Data Science"]
+    themuse_max_pages: int
+    themuse_max_items: int
+    himalayas_max_items: int
+    # Wave 7 job sources — ATS boards (Greenhouse / Lever / Ashby)
+    greenhouse_boards: list[str]
+    lever_boards: list[str]
+    ashby_boards: list[str]
+    ats_max_per_board: int
+    # Wave 7 job sources — key-gated (Adzuna India, Jooble)
+    adzuna_app_id: str
+    adzuna_app_key: str
+    adzuna_country: str
+    adzuna_queries: list[str]
+    adzuna_results_per_page: int
+    adzuna_max_days_old: int
+    jooble_key: str
+    jooble_keywords: list[str]
+    jooble_location: str
+    jooble_max_per_query: int
+    # Wave 7 job sources — LinkedIn guest endpoint (keyless, opt-in, throttle-tolerant)
+    linkedin_enabled: bool
+    linkedin_queries: list[str]
+    linkedin_location: str
+    linkedin_max_pages: int
+    linkedin_max_items: int
+    # Wave 7 job sources — Obscura best-effort scrapers (Naukri/Wellfound/Cutshort/Indeed)
+    job_scrapers_enabled: bool
+    job_scrape_queries: list[str]
+    job_scrape_max_per_query: int
 
     @classmethod
     def load(cls) -> "Settings":
@@ -106,6 +186,20 @@ class Settings:
         llm_api_key = _get("LLM_API_KEY") or _get(_provider_key_env.get(llm_provider, ""))
         if not llm_api_key and llm_provider == "gemini":
             llm_api_key = _get("GOOGLE_API_KEY")  # Google's SDKs commonly use this name
+        # Multi-provider routing (§15): collect every provider key present in the env, so
+        # triage and analysis can run on different providers, each with its own key. The
+        # generic LLM_API_KEY is attributed to the primary LLM_PROVIDER.
+        provider_keys: dict[str, str] = {}
+        for _prov, _env in _provider_key_env.items():
+            _val = _get(_env)
+            if _val:
+                provider_keys[_prov] = _val
+        if "gemini" not in provider_keys:
+            _g = _get("GOOGLE_API_KEY")
+            if _g:
+                provider_keys["gemini"] = _g
+        if llm_api_key and llm_provider not in provider_keys:
+            provider_keys[llm_provider] = llm_api_key
         return cls(
             github_token=_get("GITHUB_TOKEN"),
             github_labels=_get_list("GITHUB_LABELS", "bounty,help wanted"),
@@ -186,6 +280,94 @@ class Settings:
             llm_api_key=llm_api_key,
             llm_max_analyze_per_run=_get_int("LLM_MAX_ANALYZE_PER_RUN", 20),
             llm_min_relevance_to_analyze=_get_int("LLM_MIN_RELEVANCE_TO_ANALYZE", 3),
+            llm_triage_enabled=_get_bool("LLM_TRIAGE_ENABLED", False),
+            # Per-task routing: each role's provider/model falls back to the generic
+            # LLM_PROVIDER/LLM_MODEL. Leaving a role model blank picks a role-appropriate
+            # default in get_provider_for() (small model for triage, provider default for analyze).
+            llm_triage_provider=(_get("LLM_TRIAGE_PROVIDER") or llm_provider).lower(),
+            llm_triage_model=_get("LLM_TRIAGE_MODEL") or _get("LLM_MODEL"),
+            llm_analyze_provider=(_get("LLM_ANALYZE_PROVIDER") or llm_provider).lower(),
+            llm_analyze_model=_get("LLM_ANALYZE_MODEL") or _get("LLM_MODEL"),
+            provider_keys=provider_keys,
+            # Upwork RSS: public job-feed XML, one request per query term, no auth.
+            # Silently skipped if the feed returns an error or empty result.
+            upwork_queries=_get_list(
+                "UPWORK_QUERIES",
+                "automation,n8n workflow,ai agent,python script,web scraper,make.com,"
+                "zapier automation,llm,rag pipeline,discord bot",
+            ),
+            upwork_max_per_query=_get_int("UPWORK_MAX_PER_QUERY", 10),
+            # Devpost hackathons: keyless JSON, real cash prizes → earnable competitions.
+            devpost_max_pages=_get_int("DEVPOST_MAX_PAGES", 2),
+            # ProductHunt: keyless Atom feed → market evidence only (never earnable).
+            producthunt_max_items=_get_int("PRODUCTHUNT_MAX_ITEMS", 25),
+            producthunt_token=_get("PRODUCTHUNT_TOKEN"),
+            # Algora OSS bounties: no global feed — curate org slugs (wrong slugs fail soft,
+            # so no dead rows). ALGORA_MIN_USD drops the sub-$X micro-bounties.
+            algora_orgs=_get_list(
+                "ALGORA_ORGS",
+                "calcom,documenso,tscircuit,remotion-dev,highlight,traceloop",
+            ),
+            algora_min_usd=_get_float("ALGORA_MIN_USD", 20.0),
+            algora_max_per_org=_get_int("ALGORA_MAX_PER_ORG", 15),
+            # Remotive remote jobs: OFF by default (the future Jobs-tab seed, not the radar).
+            remotive_enabled=_get_bool("REMOTIVE_ENABLED", False),
+            remotive_queries=_get_list(
+                "REMOTIVE_QUERIES", "python,automation,ai,machine learning,data"
+            ),
+            remotive_max_per_query=_get_int("REMOTIVE_MAX_PER_QUERY", 10),
+            # GitHub quality gate: 0 = off (no extra per-repo API calls); >0 filters low-star repos.
+            github_min_stars=_get_int("GITHUB_MIN_STARS", 0),
+            # Pipeline fairness: guarantee each source up to this many slots before the global cap.
+            scan_source_floor=_get_int("SCAN_SOURCE_FLOOR", 3),
+            # Wave 4 AI-curated scan: bounded concurrency for analysis + proactive per-provider
+            # spacing (keeps a 4-wide run under NVIDIA's ~40 rpm; 0 disables the spacing).
+            llm_analyze_concurrency=_get_int("LLM_ANALYZE_CONCURRENCY", 4),
+            llm_min_interval_seconds=_get_float("LLM_MIN_INTERVAL_SECONDS", 1.6),
+            # Wave 4 Upwork/Obscura bridge: OFF by default; the source self-skips until enabled.
+            upwork_enabled=_get_bool("UPWORK_ENABLED", False),
+            obscura_bin=_get("OBSCURA_BIN"),
+            # Wave 5 over-fetch → vet-all → show-only-approved. Store factor × the display cap,
+            # analyze the whole stored pool (capped at the ceiling so it can't run away), then the
+            # is_opportunity=1 filter + display cap surface only AI-approved items. The topic-share
+            # cap keeps any one topic (e.g. n8n) from dominating the feed.
+            scan_overfetch_factor=max(1, _get_int("SCAN_OVERFETCH_FACTOR", 2)),
+            llm_analyze_max_ceiling=_get_int("LLM_ANALYZE_MAX_CEILING", 200),
+            feed_topic_max_share=_get_float("FEED_TOPIC_MAX_SHARE", 0.3),
+            # Wave 7 keyless job APIs
+            remoteok_max_items=_get_int("REMOTEOK_MAX_ITEMS", 30),
+            arbeitnow_max_pages=_get_int("ARBEITNOW_MAX_PAGES", 2),
+            arbeitnow_max_items=_get_int("ARBEITNOW_MAX_ITEMS", 40),
+            themuse_categories=_get_list("THEMUSE_CATEGORIES", "Software Engineering,Data Science"),
+            themuse_max_pages=_get_int("THEMUSE_MAX_PAGES", 3),
+            themuse_max_items=_get_int("THEMUSE_MAX_ITEMS", 30),
+            himalayas_max_items=_get_int("HIMALAYAS_MAX_ITEMS", 30),
+            # Wave 7 ATS boards
+            greenhouse_boards=_get_list("GREENHOUSE_BOARDS", ""),
+            lever_boards=_get_list("LEVER_BOARDS", ""),
+            ashby_boards=_get_list("ASHBY_BOARDS", ""),
+            ats_max_per_board=_get_int("ATS_MAX_PER_BOARD", 20),
+            # Wave 7 key-gated aggregators
+            adzuna_app_id=_get("ADZUNA_APP_ID"),
+            adzuna_app_key=_get("ADZUNA_APP_KEY"),
+            adzuna_country=_get("ADZUNA_COUNTRY", "in"),
+            adzuna_queries=_get_list("ADZUNA_QUERIES", "software engineer intern,data science intern,python developer"),
+            adzuna_results_per_page=_get_int("ADZUNA_RESULTS_PER_PAGE", 20),
+            adzuna_max_days_old=_get_int("ADZUNA_MAX_DAYS_OLD", 30),
+            jooble_key=_get("JOOBLE_KEY"),
+            jooble_keywords=_get_list("JOOBLE_KEYWORDS", "software engineer intern,machine learning intern,python intern"),
+            jooble_location=_get("JOOBLE_LOCATION", "India"),
+            jooble_max_per_query=_get_int("JOOBLE_MAX_PER_QUERY", 15),
+            # Wave 7 LinkedIn guest endpoint
+            linkedin_enabled=_get_bool("LINKEDIN_ENABLED", False),
+            linkedin_queries=_get_list("LINKEDIN_QUERIES", "software engineer intern,SDE intern,data science intern"),
+            linkedin_location=_get("LINKEDIN_LOCATION", "India"),
+            linkedin_max_pages=_get_int("LINKEDIN_MAX_PAGES", 3),
+            linkedin_max_items=_get_int("LINKEDIN_MAX_ITEMS", 30),
+            # Wave 7 Obscura best-effort scrapers
+            job_scrapers_enabled=_get_bool("JOB_SCRAPERS_ENABLED", False),
+            job_scrape_queries=_get_list("JOB_SCRAPE_QUERIES", "software engineer intern,SDE intern,data science intern,python developer"),
+            job_scrape_max_per_query=_get_int("JOB_SCRAPE_MAX_PER_QUERY", 10),
         )
 
 

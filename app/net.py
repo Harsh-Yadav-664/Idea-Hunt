@@ -79,6 +79,31 @@ class RateLimitedClient:
 
             resp.raise_for_status()  # non-retryable, or out of retries
 
+    def get_text(self, url: str, *, headers: dict | None = None, params: dict | None = None) -> str:
+        """GET a URL and return the raw response text. Same politeness delay and backoff
+        as get_json, but returns the raw body string (for XML, RSS, HTML responses)."""
+        attempt = 0
+        while True:
+            self._respect_delay()
+            self._last_request_at = time.monotonic()
+            resp = self._client.get(url, headers=headers, params=params)
+
+            if resp.status_code == 200:
+                return resp.text
+
+            # Silently return empty string on 4xx non-retryable errors (e.g. 404, 403)
+            # so sources like Upwork can handle the empty case without crashing the run.
+            if resp.status_code in (401, 403, 404, 410):
+                return ""
+
+            retryable = resp.status_code in _RETRYABLE_STATUS or _github_rate_limited(resp)
+            if retryable and attempt < self.max_retries:
+                time.sleep(_sleep_seconds(resp, attempt))
+                attempt += 1
+                continue
+
+            resp.raise_for_status()
+
     def post_json(self, url: str, *, json: dict | None = None, headers: dict | None = None) -> dict:
         """POST a JSON body, return the JSON response — same politeness delay and 429/5xx
         backoff as get_json. The LLM layer (§15) needs this: chat/completions endpoints are

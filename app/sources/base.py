@@ -19,6 +19,10 @@ class Source(ABC):
     name: str = "base"
     #: category assigned when no reward is attached (PRD §9 source-default table)
     default_category: str = "opensource"
+    #: top-level section this source feeds (Wave 4): ideas (default) / competitions / jobs.
+    #: The pipeline stamps it onto every RawItem so the feed can be section-scoped even after
+    #: the reward-first `paid-bounty` category promotion would otherwise hide competitions.
+    section: str = "ideas"
 
     @abstractmethod
     def fetch(self) -> Iterator[RawItem]:

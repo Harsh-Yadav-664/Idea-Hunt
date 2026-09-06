@@ -10,7 +10,24 @@
       "Bash(python -m app.cli show --limit 15)",
       "Bash(python -c ' *)",
       "Bash(python -m pytest tests/test_analyze.py -q)",
-      "Bash(python _diag.py)"
+      "Bash(python _diag.py)",
+      "WebFetch(domain:algora.io)",
+      "Bash(curl -s -m 25 -A 'Mozilla/5.0 \\(compatible; opportunity-radar/1.0\\)' 'https://remotive.com/api/remote-jobs?search=developer&limit=3')",
+      "Bash(grep -oE '\"\\(title|salary|job_type|candidate_required_location|category|company_name|publication_date\\)\":[[:space:]]*\"[^\"]{0,55}\"')",
+      "Bash(curl -s --max-time 30 \"https://algora.io/tscircuit/bounties?status=open\" -o /tmp/algora_board.html)",
+      "Read(//tmp/**)",
+      "Bash(curl -sS -o /dev/null -w \"%{http_code}\\\\n\" -A \"Mozilla/5.0 \\(Windows NT 10.0; Win64; x64\\) project-finder/0.1\" \"https://www.upwork.com/nx/jobs/search/rss?q=python\" --max-time 25)",
+      "Bash(python -m pytest -q)",
+      "Bash(PYTHONIOENCODING=utf-8 python -c ' *)",
+      "Bash(python -m py_compile app/models.py app/db.py app/resume.py app/jobfilter.py app/pipeline.py)",
+      "Bash(python -m py_compile app/jobmatch.py)",
+      "Bash(./.venv/Scripts/python.exe -m pip install \"python-multipart>=0.0.9\" \"pypdf>=4\")",
+      "Bash(./.venv/Scripts/python.exe -c \"import app.api; print\\('OK: app.api imports, routes built \\(', len\\(app.api.app.routes\\), 'routes \\)'\\)\")",
+      "Bash(./.venv/Scripts/python.exe _probe_ats.py)",
+      "Bash(./.venv/Scripts/python.exe -m pytest -q tests/test_wave7_jobs.py)",
+      "Bash(./.venv/Scripts/python.exe -m pytest -q)",
+      "Bash(./.venv/Scripts/python.exe _seed_jobs_demo.py)",
+      "Bash(.venv/Scripts/python.exe -c ' *)"
     ]
   }
 }
