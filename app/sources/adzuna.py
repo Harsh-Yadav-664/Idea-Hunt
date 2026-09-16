@@ -40,7 +40,6 @@ class AdzunaSource(Source):
             return
         country = settings.adzuna_country
         ccy = _COUNTRY_CCY.get(country, "USD")
-        base = f"https://api.adzuna.com/v1/api/jobs/{country}/search/1"
         common = {
             "app_id": settings.adzuna_app_id,
             "app_key": settings.adzuna_app_key,
@@ -51,15 +50,20 @@ class AdzunaSource(Source):
         seen: set[str] = set()
         try:
             for query in settings.adzuna_queries:
-                try:
-                    data = self._client.get_json(base, params={**common, "what": query})
-                except Exception as exc:  # fail soft per query
-                    print(f"[scrape] source={self.name}: query '{query}' skipped ({type(exc).__name__}: {exc})")
-                    continue
-                for raw in (data.get("results") or []) if isinstance(data, dict) else []:
-                    item = self._to_item(raw, ccy, seen)
-                    if item is not None:
-                        yield item
+                for page in range(1, 4):
+                    base = f"https://api.adzuna.com/v1/api/jobs/{country}/search/{page}"
+                    try:
+                        data = self._client.get_json(base, params={**common, "what": query})
+                    except Exception as exc:  # fail soft per query
+                        print(f"[scrape] source={self.name}: query '{query}' page {page} skipped ({type(exc).__name__}: {exc})")
+                        continue
+                    results = (data.get("results") or []) if isinstance(data, dict) else []
+                    if not results:
+                        break
+                    for raw in results:
+                        item = self._to_item(raw, ccy, seen)
+                        if item is not None:
+                            yield item
         finally:
             if self._owns_client:
                 self._client.close()

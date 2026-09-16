@@ -40,21 +40,26 @@ class JoobleSource(Source):
         seen: set[str] = set()
         try:
             for keywords in settings.jooble_keywords:
-                body = {"keywords": keywords, "location": settings.jooble_location, "page": 1}
-                try:
-                    data = self._client.post_json(url, json=body)
-                except Exception as exc:  # fail soft per query
-                    print(f"[scrape] source={self.name}: query '{keywords}' skipped ({type(exc).__name__}: {exc})")
-                    continue
-                jobs = (data.get("jobs") or []) if isinstance(data, dict) else []
                 count = 0
-                for raw in jobs:
+                for page in range(1, 4):
                     if count >= settings.jooble_max_per_query:
                         break
-                    item = self._to_item(raw, seen)
-                    if item is not None:
-                        count += 1
-                        yield item
+                    body = {"keywords": keywords, "location": settings.jooble_location, "page": page}
+                    try:
+                        data = self._client.post_json(url, json=body)
+                    except Exception as exc:  # fail soft per query
+                        print(f"[scrape] source={self.name}: query '{keywords}' page {page} skipped ({type(exc).__name__}: {exc})")
+                        continue
+                    jobs = (data.get("jobs") or []) if isinstance(data, dict) else []
+                    if not jobs:
+                        break
+                    for raw in jobs:
+                        if count >= settings.jooble_max_per_query:
+                            break
+                        item = self._to_item(raw, seen)
+                        if item is not None:
+                            count += 1
+                            yield item
         finally:
             if self._owns_client:
                 self._client.close()

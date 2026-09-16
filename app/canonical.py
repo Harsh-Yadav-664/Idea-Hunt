@@ -33,6 +33,7 @@ _GITHUB_HOSTS = {"github.com", "www.github.com"}
 _TRACKING_PARAMS = {
     "gclid", "fbclid", "msclkid", "yclid", "igshid", "mc_cid", "mc_eid",
     "_hsenc", "_hsmi", "vero_id", "oly_anon_id", "oly_enc_id", "spm",
+    "aq", "brelb", "bscr", "cid", "ckey", "elckey", "groupid", "jobage", "p", "pos", "rgn", "scr",
 }
 
 

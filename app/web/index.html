@@ -339,6 +339,14 @@
           <input type="text" id="locations" placeholder="India, Remote" />
         </label>
       </div>
+      <div class="jrow">
+        <label class="jfield">Preferred roles/domains (Optional)
+          <input type="text" id="preferred-roles" placeholder="e.g. AI/ML, Backend" style="width:280px" />
+        </label>
+        <label class="jfield">Expected salary (Optional)
+          <input type="text" id="expected-salary" placeholder="e.g. $100k, 12 LPA" style="width:200px" />
+        </label>
+      </div>
       <div class="jpanel-actions">
         <button class="jsave" id="jsave">Save profile</button>
         <span class="jpanel-msg" id="jsave-msg"></span>
@@ -363,6 +371,7 @@
     <label>Company <select id="jf-company"><option value="">All</option></select></label>
     <label><input type="checkbox" id="jf-eligible" checked /> Eligible only</label>
     <label><input type="checkbox" id="jf-expired" /> Include expired</label>
+    <button id="jexport-btn" class="runbtn" style="margin-left:auto" title="Download current filtered jobs as CSV">⬇ Export CSV</button>
   </div>
   <div id="jobs-list"></div>
 </div>
@@ -649,6 +658,8 @@ async function loadProfile() {
   g("grad-year").value = p.grad_year || 2027;
   g("work-mode-pref").value = p.work_mode_pref || "remote-preferred";
   g("locations").value = p.locations || "";
+  g("preferred-roles").value = p.preferred_roles || "";
+  g("expected-salary").value = p.expected_salary || "";
   updateProfileState(p);
   g("jpanel").classList.toggle("collapsed", !!p.has_resume);  // returning user → collapsed; new → open
 }
@@ -666,6 +677,8 @@ async function saveProfile() {
     grad_year: parseInt(g("grad-year").value, 10) || 2027,
     work_mode_pref: g("work-mode-pref").value,
     locations: g("locations").value,
+    preferred_roles: g("preferred-roles").value,
+    expected_salary: g("expected-salary").value,
   };
   try {
     const p = await (await fetch("/api/profile", { method:"POST",
@@ -941,6 +954,18 @@ g("export-btn").onclick = () => {
   if (state.status) p.set("status", state.status);
   if (state.show_hidden) p.set("show_hidden", "true");
   window.location.href = "/api/items/export?" + p.toString();
+};
+
+g("jexport-btn").onclick = () => {
+  const p = new URLSearchParams();
+  const jf = state.jobs;
+  if (jf.role_type) p.set("role_type", jf.role_type);
+  if (jf.work_mode) p.set("work_mode", jf.work_mode);
+  if (jf.match_tier) p.set("match_tier", jf.match_tier);
+  if (jf.company_tier) p.set("company_tier", jf.company_tier);
+  p.set("eligible_only", jf.eligible_only ? "true" : "false");
+  if (jf.include_expired) p.set("include_expired", "true");
+  window.location.href = "/api/jobs/export?" + p.toString();
 };
 
 // ── run controls: scrape / analyze / rescore, driven from the page ───────────

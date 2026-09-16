@@ -20,6 +20,7 @@ actually fits their batch. Among eligible jobs, match_score (0–100, résumé-w
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 import sqlite3
@@ -50,10 +51,13 @@ _TIER_CUTOFFS = ((80, "strong"), (60, "good"), (40, "medium"), (0, "weak"))
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")  # accept an ISO date (optionally with a time suffix)
 
 
-def _build_system_prompt(grad_year: int) -> str:
+def _build_system_prompt(grad_year: int, today_str: str, preferred_roles: str = "", expected_salary: str = "") -> str:
     """The résumé-matcher system turn, parameterized by the user's graduation year (constant across
     a run, so it's built once). Encodes the hard eligibility gate + the 0–100 match rubric."""
     gy = grad_year or 2027
+    roles_rule = f"   • PREFERRED ROLES: The student specifically wants: {preferred_roles}. If a role completely mismatches these domains, heavily penalize the match score.\n" if preferred_roles else ""
+    salary_rule = f"   • EXPECTED SALARY: The student expects: {expected_salary}. If the posting explicitly lists a salary that is definitively LOWER than this expectation, set eligible=false and reason 'Salary below expectation'. If no salary is listed, KEEP it eligible.\n" if expected_salary else ""
+    
     return (
         "You are a placement advisor for a final-year BTech Computer Science student in India who "
         f"graduates in {gy} and has NO professional work experience (only college projects / "
@@ -76,9 +80,15 @@ def _build_system_prompt(grad_year: int) -> str:
         f"graduation (i.e. it targets an earlier batch) — reason 'starts before graduation'.\n"
         "   • Aimed only at 1st/2nd/3rd-year students (pre-final-year), or a different field "
         "(non-software) they don't qualify for.\n"
-        "   • Clearly expired / closed.\n\n"
+        "   • Clearly expired / closed.\n"
+        f"   • AGE LIMIT BY COMPANY TIER: The current date is {today_str}. "
+        "For a 'big' company (FAANG/large MNC), accept postings up to 30 days old. "
+        "For 'startup', 'small', or 'mid' companies, they MUST be recent (posted within the last 7 days) — "
+        "if they are older, set eligible=false and reason 'Too old for a non-big company'.\n"
+        f"{salary_rule}\n"
         "MATCH SCORE (0–100) — for BOTH eligible and ineligible postings, rate résumé fit so the "
         "user can compare; an ineligible one is hidden by default but still scored:\n"
+        f"{roles_rule}"
         "   • Weight the résumé's skills/projects/tech against the role's requirements MOST; then "
         "role quality for a first job (learning, brand, growth); then LOCATION FIT (see below).\n"
         "   • If NO résumé text is provided, score general fit for a strong CS new-grad and say so "
@@ -157,8 +167,14 @@ class JobMatcher:
             )
             return {"matched": 0, "failed": 0, "candidates": 0, "disabled": True, "has_resume": False}
 
+        today_str = datetime.date.today().isoformat()
         profile = self._profile if self._profile is not None else db.get_profile(self._conn)
-        system = _build_system_prompt(profile.get("grad_year") or 2027)
+        system = _build_system_prompt(
+            profile.get("grad_year") or 2027, 
+            today_str,
+            profile.get("preferred_roles") or "",
+            profile.get("expected_salary") or ""
+        )
         cap = limit if limit is not None else settings.llm_max_analyze_per_run
         candidates = db.jobs_needing_match(self._conn, force=force, limit=cap)
 

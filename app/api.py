@@ -41,6 +41,8 @@ class ProfileUpdate(BaseModel):
     grad_year: int | None = None
     work_mode_pref: str | None = None
     locations: str | None = None
+    preferred_roles: str | None = None
+    expected_salary: str | None = None
 
 
 def _as_dict(row) -> dict:
@@ -344,6 +346,8 @@ def api_save_profile(body: ProfileUpdate) -> dict:
             grad_year=body.grad_year,
             work_mode_pref=body.work_mode_pref,
             locations=body.locations,
+            preferred_roles=body.preferred_roles,
+            expected_salary=body.expected_salary,
         )
         conn.commit()
         return prof
@@ -410,6 +414,72 @@ def api_jobs(
         }
     finally:
         conn.close()
+
+
+@app.get("/api/jobs/export")
+def api_jobs_export(
+    role_type: str | None = None,
+    work_mode: str | None = None,
+    match_tier: str | None = None,
+    company_tier: str | None = None,
+    eligible_only: bool = True,
+    include_expired: bool = False,
+    limit: int = 500,
+):
+    """Export current filtered Jobs view as a downloadable CSV file."""
+    from fastapi.responses import StreamingResponse
+
+    conn = db.connect()
+    try:
+        db.init_schema(conn)
+        rows = db.list_jobs(
+            conn, role_type=role_type, work_mode=work_mode, match_tier=match_tier,
+            company_tier=company_tier, eligible_only=eligible_only,
+            include_expired=include_expired, limit=limit,
+        )
+        jobs = []
+        for r in rows:
+            d = _as_dict(r)
+            d["match"] = _job_analysis(r["analysis_json"])
+            d.pop("analysis_json", None)
+            jobs.append(d)
+    finally:
+        conn.close()
+
+    _CSV_COLS = [
+        "id", "title", "company", "location", "role_type", "work_mode",
+        "company_tier", "match_score", "match_tier", "experience_required_years",
+        "application_deadline", "valuation_amount", "valuation_currency",
+        "posted_date", "canonical_url", "is_expired", "created_at",
+        "reason", "timing_note", "matched_skills", "skill_gaps", "location_fit"
+    ]
+
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=_CSV_COLS, extrasaction="ignore")
+    writer.writeheader()
+    for job in jobs:
+        row = {k: job.get(k) for k in _CSV_COLS if k in job.keys()}
+        
+        # Merge match details into the row
+        match_info = job.get("match", {})
+        for k in ("reason", "timing_note", "location_fit"):
+            row[k] = match_info.get(k)
+        
+        # Flatten array columns
+        for col in ("matched_skills", "skill_gaps"):
+            val = match_info.get(col) or []
+            row[col] = ", ".join(val)
+            
+        writer.writerow(row)
+
+    buf.seek(0)
+    filename = f"market-jobs-{datetime.now().strftime('%Y%m%d-%H%M')}.csv"
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
 
 
 @app.get("/api/jobs/facets")

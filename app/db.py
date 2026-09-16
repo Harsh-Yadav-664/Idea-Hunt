@@ -107,6 +107,8 @@ CREATE TABLE IF NOT EXISTS profile (
     grad_year      INTEGER,
     work_mode_pref TEXT,   -- remote / hybrid / onsite / any (default 'remote-preferred')
     locations      TEXT,   -- comma list the user targets (default 'India, Remote')
+    preferred_roles TEXT,  -- specific roles/domains to focus on (e.g. AI/ML, Backend)
+    expected_salary TEXT,  -- expected compensation (e.g. $100k, 10LPA)
     updated_at     TEXT
 );
 """
@@ -146,6 +148,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(items)")}
     if "reward_rank" not in cols:
         conn.execute("ALTER TABLE items ADD COLUMN reward_rank INTEGER NOT NULL DEFAULT 0")
+
+    pcols = {r["name"] for r in conn.execute("PRAGMA table_info(profile)")}
+    if "preferred_roles" not in pcols:
+        conn.execute("ALTER TABLE profile ADD COLUMN preferred_roles TEXT")
+    if "expected_salary" not in pcols:
+        conn.execute("ALTER TABLE profile ADD COLUMN expected_salary TEXT")
 
     # Re-scope Phase 1: the opportunity model — multiple signals/domains/techs per item,
     # plus room for the later LLM analysis/scoring columns. All nullable, additive.
@@ -462,6 +470,8 @@ _PROFILE_DEFAULTS = {
     "grad_year": 2027,
     "work_mode_pref": "remote-preferred",
     "locations": "India, Remote",
+    "preferred_roles": "",
+    "expected_salary": "",
 }
 
 
@@ -472,12 +482,12 @@ def get_profile(conn: sqlite3.Connection) -> dict:
     so callers (jobmatch, the /api/profile GET, the UI) don't special-case "no profile yet".
     `has_resume` is a convenience flag the UI uses to show the "add your résumé" banner."""
     row = conn.execute(
-        "SELECT resume_text, grad_year, work_mode_pref, locations, updated_at FROM profile WHERE id = 1"
+        "SELECT resume_text, grad_year, work_mode_pref, locations, preferred_roles, expected_salary, updated_at FROM profile WHERE id = 1"
     ).fetchone()
     prof = dict(_PROFILE_DEFAULTS)
     prof["updated_at"] = None
     if row is not None:
-        for k in ("resume_text", "grad_year", "work_mode_pref", "locations", "updated_at"):
+        for k in ("resume_text", "grad_year", "work_mode_pref", "locations", "preferred_roles", "expected_salary", "updated_at"):
             if row[k] is not None:
                 prof[k] = row[k]
     prof["has_resume"] = bool((prof.get("resume_text") or "").strip())
@@ -491,6 +501,8 @@ def save_profile(
     grad_year: int | None = None,
     work_mode_pref: str | None = None,
     locations: str | None = None,
+    preferred_roles: str | None = None,
+    expected_salary: str | None = None,
 ) -> dict:
     """Upsert the singleton profile row (id=1), touching only the fields supplied (None = leave as
     is, so saving prefs alone never wipes the résumé, and vice-versa). Merges over current values
@@ -502,20 +514,24 @@ def save_profile(
         "grad_year": grad_year if grad_year is not None else current["grad_year"],
         "work_mode_pref": work_mode_pref if work_mode_pref is not None else current["work_mode_pref"],
         "locations": locations if locations is not None else current["locations"],
+        "preferred_roles": preferred_roles if preferred_roles is not None else current["preferred_roles"],
+        "expected_salary": expected_salary if expected_salary is not None else current["expected_salary"],
     }
     conn.execute(
         """
-        INSERT INTO profile (id, resume_text, grad_year, work_mode_pref, locations, updated_at)
-        VALUES (1, ?, ?, ?, ?, ?)
+        INSERT INTO profile (id, resume_text, grad_year, work_mode_pref, locations, preferred_roles, expected_salary, updated_at)
+        VALUES (1, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             resume_text = excluded.resume_text,
             grad_year = excluded.grad_year,
             work_mode_pref = excluded.work_mode_pref,
             locations = excluded.locations,
+            preferred_roles = excluded.preferred_roles,
+            expected_salary = excluded.expected_salary,
             updated_at = excluded.updated_at
         """,
         (merged["resume_text"], merged["grad_year"], merged["work_mode_pref"],
-         merged["locations"], now_iso()),
+         merged["locations"], merged["preferred_roles"], merged["expected_salary"], now_iso()),
     )
     return get_profile(conn)
 
