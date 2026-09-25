@@ -15,13 +15,15 @@ so `application_deadline` stays None and the listing-lifecycle sweep handles sta
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 
 from ..config import settings
 from ..models import RawItem
 from ..net import RateLimitedClient
 from ..rewards import parse_any_amount
-from ._jobutil import epoch_to_iso, norm_date, strip_html, work_mode_from
+from ._jobpick import pick
+from ._jobutil import epoch_to_iso, norm_date, strip_html, with_requirements, work_mode_from
 from .base import Source
 
 _DESCRIPTION_MAX = 1800
@@ -76,15 +78,15 @@ class _AtsBoardSource(Source):
                 except Exception as exc:  # wrong/retired slug or transient error — fail soft per board
                     print(f"[scrape] source={self.name}: board '{slug}' skipped ({type(exc).__name__}: {exc})")
                     continue
-                count = 0
+                board: list[RawItem] = []
                 for raw in self._iter_raw(data):
-                    if count >= self._max_per_board:
-                        break
                     item = self._parse_one(raw, slug)
-                    if item is None or item.canonical_url in seen:
-                        continue
+                    if item is not None and item.canonical_url not in seen:
+                        board.append(item)
+                # Big boards list hundreds of mostly senior / foreign roles: keep the ones a 2027
+                # graduate can apply to (India/remote, early-career, newest) BEFORE the per-board cap.
+                for item in pick(board, self._max_per_board):
                     seen.add(item.canonical_url)
-                    count += 1
                     yield item
         finally:
             if self._owns_client:
@@ -141,7 +143,7 @@ class GreenhouseSource(_AtsBoardSource):
             slug=slug,
             url=raw.get("absolute_url") or "",
             title=raw.get("title") or "",
-            description=strip_html(raw.get("content"), _DESCRIPTION_MAX),
+            description=with_requirements(raw.get("content"), _DESCRIPTION_MAX),
             company=(raw.get("company_name") or None),
             location=loc,
             work_mode=work_mode_from(loc, raw.get("title")),
@@ -175,7 +177,7 @@ class LeverSource(_AtsBoardSource):
             slug=slug,
             url=raw.get("hostedUrl") or raw.get("applyUrl") or "",
             title=raw.get("text") or "",
-            description=strip_html(body, _DESCRIPTION_MAX),
+            description=with_requirements(body, _DESCRIPTION_MAX),
             company=None,
             location=loc,
             work_mode=work_mode_from(workplace, loc, cats.get("commitment")),
@@ -209,11 +211,53 @@ class AshbySource(_AtsBoardSource):
             slug=slug,
             url=raw.get("jobUrl") or raw.get("applyUrl") or "",
             title=raw.get("title") or "",
-            description=strip_html(raw.get("descriptionHtml") or raw.get("descriptionPlain"), _DESCRIPTION_MAX),
+            description=with_requirements(raw.get("descriptionHtml") or raw.get("descriptionPlain"), _DESCRIPTION_MAX),
             company=(raw.get("organizationName") or raw.get("teamName") or None),
             location=loc,
             work_mode=mode,
             posted_date=norm_date(raw.get("publishedAt") or raw.get("updatedAt")),
             comp_text=raw.get("compensationTierSummary"),
             tags=[t for t in (raw.get("department"), raw.get("team"), raw.get("employmentType")) if t],
+        )
+
+
+class SmartRecruitersSource(_AtsBoardSource):
+    """SmartRecruiters company postings — `api.smartrecruiters.com/v1/companies/<id>/postings`, keyless.
+    Filtered server-side to India (country=in). The list has no body, so the experience level and
+    employment type are written into the description for the deterministic fit/grad checks."""
+
+    name = "smartrecruiters"
+
+    def __init__(self, client: RateLimitedClient | None = None):
+        super().__init__(client)
+        self._slugs = settings.smartrecruiters_companies
+        self._max_per_board = settings.ats_max_per_board
+
+    def _board_url(self, slug: str) -> str:
+        return f"https://api.smartrecruiters.com/v1/companies/{slug}/postings?country=in&limit=100"
+
+    def _iter_raw(self, data) -> list[dict]:
+        return data.get("content") or [] if isinstance(data, dict) else []
+
+    def _parse_one(self, raw: dict, slug: str) -> RawItem | None:
+        loc = raw.get("location") or {}
+        where = loc.get("fullLocation") or ", ".join(p for p in (loc.get("city"), "India") if p)
+        level = (raw.get("experienceLevel") or {}).get("label") or ""
+        emp = (raw.get("typeOfEmployment") or {}).get("label") or ""
+        func = (raw.get("function") or {}).get("label") or ""
+        desc = ". ".join(p for p in (f"Experience level: {level}" if level else "",
+                                     f"Employment: {emp}" if emp else "",
+                                     f"Function: {func}" if func else "") if p)
+        return self._item(
+            slug=slug,
+            url=f"https://jobs.smartrecruiters.com/{slug}/{raw.get('id')}" if raw.get("id") else "",
+            # Bosch-style internal prefixes: "IN_RBAI_Senior Engineer" → "Senior Engineer".
+            title=re.sub(r"^(?:[A-Z]{2,5}_)+", "", raw.get("name") or "").replace("_", " ").strip(),
+            description=desc or None,
+            company=((raw.get("company") or {}).get("name") or None),
+            location=where,
+            work_mode="remote" if loc.get("remote") else ("hybrid" if loc.get("hybrid") else "onsite"),
+            posted_date=norm_date(raw.get("releasedDate")),
+            comp_text=None,
+            tags=[t for t in (func, level, emp) if t],
         )

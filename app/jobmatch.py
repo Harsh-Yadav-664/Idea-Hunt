@@ -27,7 +27,8 @@ import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import db
+from . import db, jobquality
+from .sources._jobutil import location_rank
 from .config import settings
 from .llm import LLMError, LLMProvider, get_provider_for
 
@@ -82,9 +83,11 @@ def _build_system_prompt(grad_year: int, today_str: str, preferred_roles: str = 
         "(non-software) they don't qualify for.\n"
         "   • Clearly expired / closed.\n"
         f"   • AGE LIMIT BY COMPANY TIER: The current date is {today_str}. "
-        "For a 'big' company (FAANG/large MNC), accept postings up to 30 days old. "
-        "For 'startup', 'small', or 'mid' companies, they MUST be recent (posted within the last 7 days) — "
-        "if they are older, set eligible=false and reason 'Too old for a non-big company'.\n"
+        f"For a 'big' company (FAANG/large MNC), accept postings up to {settings.jobs_max_age_big_days} days old. "
+        "For 'startup', 'small', or 'mid' companies, they should be recent (posted within the last "
+        f"{settings.jobs_max_age_other_days} days) — if they are older, set eligible=false and reason "
+        "'Too old for a non-big company'. A posting with a future application deadline is never too old, "
+        "and campus / new-grad hiring drives stay open longer than normal postings.\n"
         f"{salary_rule}\n"
         "MATCH SCORE (0–100) — for BOTH eligible and ineligible postings, rate résumé fit so the "
         "user can compare; an ineligible one is hidden by default but still scored:\n"
@@ -93,6 +96,13 @@ def _build_system_prompt(grad_year: int, today_str: str, preferred_roles: str = 
         "role quality for a first job (learning, brand, growth); then LOCATION FIT (see below).\n"
         "   • If NO résumé text is provided, score general fit for a strong CS new-grad and say so "
         "in 'reason'. Do not invent résumé details.\n"
+        "   • NON-SOFTWARE roles (marketing, communications, sales, HR, support, content, admin, "
+        "operations-only) do not use a CS degree: role_type 'other' and match_score ≤ 25.\n"
+        f"   • INTERNSHIPS: the student is in the final year, so an internship during the final semester "
+        f"(winter / January–June {gy}, often 6 months) or one that mentions a PPO / full-time conversion "
+        f"is valuable — say so in timing_note. A summer-{gy} internship usually needs the student to "
+        f"return to college afterwards (it targets the next batch) — say so and score it lower. An "
+        f"eligible full-time / new-grad role ranks above an otherwise equal internship.\n"
         "   • 80–100 strong (excellent, apply now), 60–79 good, 40–59 medium, 0–39 weak.\n"
         "   • matched_skills = résumé skills the role wants; skill_gaps = things to shore up.\n\n"
         "LOCATION FIT — the student is based in INDIA and targets the locations in their profile. "
@@ -176,7 +186,18 @@ class JobMatcher:
             profile.get("expected_salary") or ""
         )
         cap = limit if limit is not None else settings.llm_max_analyze_per_run
-        candidates = db.jobs_needing_match(self._conn, force=force, limit=cap)
+        # Free-tier budget goes to the most promising jobs first: rank the whole unmatched pool by
+        # India/remote first, then free résumé-overlap prescore (+ full-time preference), THEN cap.
+        pool = db.jobs_needing_match(self._conn, force=force, limit=None)
+        resume = profile.get("resume_text") or ""
+        prefs = profile.get("preferred_roles") or ""
+        pool = sorted(
+            pool,
+            key=lambda r: (location_rank(r["location"], r["work_mode"]),
+                           -(jobquality.prescore(r["title"], r["description"] or "", resume, prefs)
+                             + jobquality.rank_adjust(None, r["title"]))),
+        )
+        candidates = pool[:cap]
 
         matched = failed = 0
         if candidates:

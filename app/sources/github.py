@@ -52,6 +52,9 @@ class GitHubSource(Source):
         return headers
 
     def fetch(self) -> Iterator[RawItem]:
+        yield from drop_bounty_farms(list(self._fetch_all()))
+
+    def _fetch_all(self) -> Iterator[RawItem]:
         seen: set[str] = set()  # avoid yielding the same issue twice across label queries
         try:
             for label in settings.github_labels:
@@ -79,29 +82,45 @@ class GitHubSource(Source):
                     url = raw.get("html_url")
                     if not url or url in seen:
                         continue
-                    # Quality gate (Wave 3): drop archived / low-star repos to cut spam.
-                    if settings.github_min_stars > 0 and not self._repo_ok(raw.get("repository_url")):
+                    labels_l = " ".join(l.get("name", "") for l in raw.get("labels", [])).lower()
+                    body_l = (raw.get("body") or "")[:600].lower()
+                    # Already paid out, or a re-listing by a bounty-aggregator repo (not the real one).
+                    if any(w in labels_l for w in ("rewarded", "💰", "paid out", "completed")):
+                        continue
+                    if "原始链接" in body_l or "source url" in body_l or "original link" in body_l:
+                        continue
+                    repo_slug = "/".join((raw.get("repository_url") or "").split("/")[-2:]).lower()
+                    if repo_slug in {r.lower() for r in settings.github_bounty_deny_repos}:
+                        continue
+                    item = self._to_item(raw)
+                    # Wave 10 legitimacy: a "bounty" with no amount anywhere is not a paid task, and a
+                    # bounty on a fork / throwaway / tiny repo is almost always bounty-farming spam.
+                    if item.reward_amount is None and item.valuation_amount is None:
+                        continue
+                    min_stars = max(settings.github_min_stars, settings.github_bounty_min_stars)
+                    if min_stars > 0 and not self._repo_ok(raw.get("repository_url"), min_stars):
                         continue
                     seen.add(url)
-                    yield self._to_item(raw)
+                    yield item
         finally:
             if self._owns_client:
                 self._client.close()
 
-    def _repo_ok(self, repo_url: str | None) -> bool:
-        """Keep only issues from a non-archived repo with at least GITHUB_MIN_STARS stars.
-        One cached GET per repo. Fails *open* (keeps the item) on any error, so a transient
-        API hiccup never silently empties the source."""
+    def _repo_ok(self, repo_url: str | None, min_stars: int | None = None) -> bool:
+        """Keep only bounties from a real repo: not a fork, not archived, >= min_stars stars.
+        One cached GET per repo. Fails CLOSED: an unverifiable bounty is not shown (fake bounties
+        are worse than a missing one)."""
         if not repo_url:
-            return True
+            return False
         if repo_url in self._repo_cache:
             return self._repo_cache[repo_url]
+        need = settings.github_min_stars if min_stars is None else min_stars
         try:
             repo = self._client.get_json(repo_url, headers=self._headers())
-            ok = (not repo.get("archived", False)
-                  and int(repo.get("stargazers_count", 0)) >= settings.github_min_stars)
-        except Exception:  # noqa: BLE001 — fail open; a lookup error must not drop real issues
-            ok = True
+            ok = (not repo.get("archived", False) and not repo.get("fork", False)
+                  and int(repo.get("stargazers_count", 0)) >= need)
+        except Exception:  # noqa: BLE001
+            ok = False
         self._repo_cache[repo_url] = ok
         return ok
 
@@ -145,3 +164,21 @@ class GitHubSource(Source):
             reward_rank=2 if reward_amount is not None else 0,
             posted_date=raw.get("created_at"),
         )
+
+
+def drop_bounty_farms(items: list[RawItem], max_same: int = 3) -> list[RawItem]:
+    """Bounty farms mass-produce templated issues with one identical bounty (e.g. seven "$780 — endpoint
+    missing auth middleware (reissue)" issues in one repo). A real project rarely posts more than a
+    couple of same-amount bounties at once, so a repo with more than `max_same` issues at the same
+    amount in one scan is dropped entirely."""
+    from collections import Counter
+
+    def key(it: RawItem) -> tuple[str, float | None]:
+        repo = "/".join(it.canonical_url.split("/")[3:5]).lower()
+        return repo, it.reward_amount if it.reward_amount is not None else it.valuation_amount
+
+    counts = Counter(key(it) for it in items)
+    farms = {repo for (repo, amount), n in counts.items() if n > max_same}
+    if farms:
+        print(f"[scrape] source=github: dropped bounty farm repo(s): {', '.join(sorted(farms))}")
+    return [it for it in items if key(it)[0] not in farms]

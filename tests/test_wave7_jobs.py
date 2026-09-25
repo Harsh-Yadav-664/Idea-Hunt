@@ -116,7 +116,7 @@ def test_job_ineligible_drops_senior_titles(title):
     ("Software Engineer", "We require 5+ years of experience."),
     ("Backend Developer", "Minimum 3 years in Python."),
     ("Data Engineer", "10 years of data engineering."),
-    ("Engineering Manager", "8+ years leading teams."),   # manager alone is fine; the years floor drops it
+    ("Data Platform Engineer", "8+ years building pipelines."),  # no senior word; the years floor drops it
 ])
 def test_job_ineligible_drops_experience_floor(title, desc):
     drop, reason = jobfilter.job_ineligible(title, desc)
@@ -129,7 +129,7 @@ def test_job_ineligible_drops_experience_floor(title, desc):
     "New Grad Software Engineer",
     "Software Developer",
     "Associate Product Manager",        # "manager" is deliberately NOT a senior word
-    "Engineering Manager",              # plain manager, no years → kept for the LLM to judge
+    "Associate Product Manager",        # entry-level manager path → kept (Wave 10 drops other managers)
     "Data Science Intern (2027 batch)",  # a year that is not an experience floor
     "Junior Backend Developer",
 ])
@@ -225,7 +225,8 @@ def test_pipeline_jobs_branch_keeps_relevance0_drops_expired_and_senior(tmp_path
     monkeypatch.setattr(pipeline.db, "connect", fake_connect)   # never touch the real DB
     monkeypatch.setattr(pipeline, "settings", SimpleNamespace(
         scan_item_cap=0, min_relevance=1, max_items_per_source=100,
-        scan_source_floor=0, listing_grace_days=30))
+        scan_source_floor=0, listing_grace_days=30,
+        jobs_max_per_source=100, github_require_bounty=True))
 
     bland = ("We are hiring a software engineer to join our product team. You will write and review "
              "code, ship features, and collaborate with colleagues on our web application.")

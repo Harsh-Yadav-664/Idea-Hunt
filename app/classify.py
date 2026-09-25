@@ -34,6 +34,8 @@ _DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
     "automation": ("automation", "automate", "workflow", "integration", "pipeline",
                    "scraping", "scraper", "web scraping", "etl", "zapier", "make.com"),
     "n8n": ("n8n",),
+    "web": ("website", "web design", "landing page", "web app", "wordpress", "shopify", "webflow",
+            "frontend", "front-end", "next.js", "nextjs", "e-commerce", "ecommerce", "portfolio site"),
     "cybersecurity": ("security", "cybersecurity", "vapt", "pentest", "penetration testing",
                       "vulnerability", "soc", "threat", "malware", "devsecops", "osint",
                       "recon", "reconnaissance", "compliance", "tprm", "siem"),
@@ -84,7 +86,7 @@ _SIGNAL_PATTERNS: dict[str, tuple[str, ...]] = {
 }
 
 _MARKET_SIGNALS = frozenset(
-    {"build_request", "service_for_sale", "company_requirement", "competition"}
+    {"build_request", "service_for_sale", "company_requirement", "competition", "paid_bounty"}
 )
 
 
@@ -145,7 +147,16 @@ def _relevance(domains: list[str], techs: list[str], signals: list[str],
     # real competitions rise above keyword-match comments that happen to mention many domain words.
     signal_boost = 4 if any(s in signals for s in ("build_request", "paid_bounty", "competition")) else 0
     reward_boost = 3 if money is not None else 0
-    return base + signal_boost + reward_boost
+    total = base + signal_boost + reward_boost
+    # User focus (AI/ML/automation first; cybersecurity isn't their field): a small nudge only —
+    # never enough to resurrect an item with no technical footprint, and cyber+money still surfaces.
+    from .config import settings
+
+    if any(d in settings.focus_domains for d in domains):
+        total += 2
+    elif domains and all(d in settings.demote_domains for d in domains):
+        total = max(0, total - 3)
+    return total
 
 
 # ── Vague-post filter (source-aware minimum text length) ─────────────────────────────
@@ -254,6 +265,8 @@ _NOISE_GITHUB_RE = re.compile(
     r"|\btypo\b"
     r"|\bbump\b"                            # dependabot "bump X from 1.0 to 1.1"
     r"|\bupdate(?:s)? dependenc(?:y|ies)\b"
+    r"|\bnightly\b|\[\s*benchmark\s*\]|\[\s*tracking\s*\]|\[\s*roadmap\s*\]"
+    r"|\brelease notes?\b|\bdeprecat(?:e|ed|ion)\b|\bunit tests?\b|\blint(?:ing|er)?\b"
     r"|chore\(deps\)",
     re.IGNORECASE,
 )
@@ -286,6 +299,18 @@ def is_noise(title: str, signals: list[str] | None = None, source_name: str = ""
     if source_name == "github" and _NOISE_GITHUB_RE.search(text):
         return True
     return False
+
+
+def is_unpaid_github(item: RawItem) -> bool:
+    """A GitHub issue with no bounty/money anywhere: an open-source contribution chore, not a
+    market opportunity (real paid bounties come via Algora + issues carrying a $ amount/bounty label).
+    Applied only when GITHUB_REQUIRE_BOUNTY is on."""
+    if item.source_name != "github":
+        return False
+    if item.reward_amount is not None or item.valuation_amount is not None:
+        return False
+    tags = " ".join(item.raw_tags or []).lower()
+    return "bounty" not in tags and "paid_bounty" not in (item.signals or [])
 
 
 def enrich(item: RawItem) -> None:

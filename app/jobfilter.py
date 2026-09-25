@@ -34,6 +34,20 @@ _EXPERIENCE_FLOOR_RE = re.compile(
 )
 
 
+# Level III+ / grade 3+ titles and senior grade codes are experienced hires ("SDE III", "Software
+# Engineer 3", "Product Security Engineer 5", Salesforce "LMTS"/"SMTS"). Level II is left to ranking —
+# at Google "Software Engineer II" is the new-grad level.
+_LEVEL_RE = re.compile(
+    r"\b(iii|iv|vi|lmts|smts|pmts|mts\s*[3-9])\b|"
+    r"\b(engineer|developer|sde|swe|analyst|scientist|architect|consultant|specialist)\s*[-,]?\s*([3-9])\b|"
+    r"\bl[5-9]\b", re.IGNORECASE)
+
+# "Engineering Manager", "Manager, Data Science", "Program Manager" need experience; the entry-level
+# manager paths (Associate / Assistant / Junior Product Manager, APM, trainee) are kept.
+_MANAGER_RE = re.compile(r"\bmanager\b", re.IGNORECASE)
+_ENTRY_MANAGER_RE = re.compile(r"\b(associate|assistant|junior|trainee|intern|graduate|apm)\b", re.IGNORECASE)
+
+
 def job_ineligible(title: str, description: str = "") -> tuple[bool, str]:
     """Return (drop, reason) for a job posting.
 
@@ -41,8 +55,13 @@ def job_ineligible(title: str, description: str = "") -> tuple[bool, str]:
     leadership title, or an explicit 3+-year experience floor anywhere in the title/description.
     Everything else is kept for the résumé matcher to judge. `reason` is a short slug for run logs.
     """
-    if _SENIOR_TITLE_RE.search(title or ""):
+    title = (title or "").replace("_", " ")  # "IN_RBAI_Senior Engineer" must still read as senior
+    if _SENIOR_TITLE_RE.search(title):
         return True, "senior-title"
+    if _MANAGER_RE.search(title) and not _ENTRY_MANAGER_RE.search(title):
+        return True, "manager-title"
+    if _LEVEL_RE.search(title) and not re.search(r"\bintern", title, re.IGNORECASE):
+        return True, "level-title"
     if _EXPERIENCE_FLOOR_RE.search(f"{title or ''} {description or ''}"):
         return True, "experience-floor"
     return False, ""

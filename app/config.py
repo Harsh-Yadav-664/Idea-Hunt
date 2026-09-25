@@ -39,6 +39,27 @@ def _get_float(name: str, default: float) -> float:
         return default
 
 
+# Display name | tenant | wd number | site — verified live (2026-09-26) to return India roles.
+WORKDAY_DEFAULT_SITES = (
+    "NVIDIA|nvidia|5|NVIDIAExternalCareerSite,Adobe|adobe|5|external_experienced,"
+    "Salesforce|salesforce|12|External_Career_Site,Intel|intel|1|External,"
+    "Mastercard|mastercard|1|CorporateCareers,Target|target|5|targetcareers,PayPal|paypal|1|jobs,"
+    "HP|hp|5|ExternalCareerSite,Accenture|accenture|103|AccentureCareers,Morgan Stanley|ms|5|External,"
+    "Citi|citi|5|2,Barclays|barclays|3|External_Career_Site_Barclays,BlackRock|blackrock|1|BlackRock_Professional,"
+    "Motorola Solutions|motorolasolutions|5|Careers,Micron|micron|1|External,Analog Devices|analogdevices|1|External,"
+    "NXP|nxp|3|careers,Lowe's|lowes|5|LWS_External_CS,eBay|ebay|5|apply,Workday|workday|5|Workday,"
+    "KLA|kla|1|Search,Applied Materials|amat|1|External,Warner Bros. Discovery|warnerbros|5|global,"
+    "Disney|disney|5|disneycareer,State Street|statestreet|1|Global,Cadence|cadence|1|External_Careers,"
+    "Ciena|ciena|5|Careers,Thomson Reuters|thomsonreuters|5|External_Career_Site,"
+    "athenahealth|athenahealth|1|External,Philips|philips|3|jobs-and-careers,CrowdStrike|crowdstrike|5|crowdstrikecareers,"
+    "Broadcom|broadcom|1|External_Career,Fidelity|fmr|1|FidelityCareers"
+)
+
+
+def _default_workday_sites() -> str:
+    return WORKDAY_DEFAULT_SITES
+
+
 def _get_list(name: str, default: str) -> list[str]:
     raw = _get(name) or default
     return [part.strip() for part in raw.split(",") if part.strip()]
@@ -114,6 +135,7 @@ class Settings:
     remotive_max_per_query: int
     # GitHub quality gate (Wave 3): min stars (0 = off, avoids extra per-repo API calls).
     github_min_stars: int
+    github_require_bounty: bool
     # Pipeline fairness (Wave 3): guarantee each source this many slots before the global cap.
     scan_source_floor: int
     # Wave 4 — AI-curated concurrent scan. How many analysis LLM calls run at once, and a
@@ -127,12 +149,46 @@ class Settings:
     obscura_bin: str
     # Wave 5 — over-fetch → vet-all → show-only-approved. A scan STORES up to
     # scan_overfetch_factor × the display cap (SCAN_ITEM_CAP), the analyzer vets that whole
-    # pool (bounded by llm_analyze_max_ceiling so a big over-fetch can't run away), and the feed
-    # shows ONLY the AI-approved items up to the display cap — fewer if fewer pass, never padded.
+    # pool (bounded by llm_analyze_max_ceiling so a big over-fetch can't run away). NOTE (Wave 6):
+    # feed VISIBILITY is the deterministic is_noise gate; the AI's is_opportunity only drives the
+    # highlight tier / sort (db.py 'radar' sort) — it no longer hides rows.
     # feed_topic_max_share caps any single topic's share of the feed so no one topic (n8n) floods it.
     scan_overfetch_factor: int
     llm_analyze_max_ceiling: int
     feed_topic_max_share: float
+    # Jobs have their own caps (they are ranked by fit, not by the Ideas relevance score) and a
+    # cap on how many foreign-onsite roles the default "smart" location view still shows.
+    internshala_enabled: bool
+    internshala_paths: list[str]
+    internshala_max_per_page: int
+    unstop_enabled: bool
+    unstop_max_pages: int
+    jobs_max_age_big_days: int
+    jobs_max_age_other_days: int
+    trustmrr_enabled: bool
+    trustmrr_max_items: int
+    trustmrr_min_monthly_usd: float
+    yc_rfs_enabled: bool
+    github_bounty_min_stars: int
+    github_bounty_deny_repos: list[str]
+    freelancer_enabled: bool
+    freelancer_queries: list[str]
+    freelancer_max_per_query: int
+    freelancer_min_usd: float
+    freelancer_max_bids: int
+    opire_enabled: bool
+    opire_max_pages: int
+    opire_min_usd: float
+    opire_min_stars: int
+    superteam_enabled: bool
+    superteam_max_items: int
+    superteam_min_usd: float
+    jobs_scan_cap: int
+    jobs_max_per_source: int
+    jobs_foreign_cap: int
+    # Ideas focus: domains boosted in relevance, and domains demoted (comma lists of domain slugs).
+    focus_domains: list[str]
+    demote_domains: list[str]
     # Wave 7 job sources — keyless APIs
     remoteok_max_items: int
     arbeitnow_max_pages: int
@@ -146,6 +202,27 @@ class Settings:
     lever_boards: list[str]
     ashby_boards: list[str]
     ats_max_per_board: int
+    smartrecruiters_companies: list[str]
+    workday_enabled: bool
+    workday_sites: str
+    workday_queries: list[str]
+    workday_max_per_company: int
+    amazon_enabled: bool
+    amazon_queries: list[str]
+    amazon_max_items: int
+    google_careers_enabled: bool
+    indeed_enabled: bool
+    indeed_queries: list[str]
+    indeed_location: str
+    indeed_max_days: int
+    indeed_max_items: int
+    simplify_enabled: bool
+    simplify_max_days: int
+    simplify_max_per_list: int
+    remote_boards_enabled: bool
+    jobicy_tags: list[str]
+    remote_board_max_items: int
+    jobs_max_age_days: int
     # Wave 7 job sources — key-gated (Adzuna India, Jooble)
     adzuna_app_id: str
     adzuna_app_key: str
@@ -229,7 +306,7 @@ class Settings:
             # Hacker News (Algolia API, no auth): keywords searched newest-first within
             # Ask/Show HN — the in-scope demand/supply signal. Reliable, always-live links.
             hn_queries=_get_list(
-                "HN_QUERIES", "n8n,ai agent,automation,llm,rag,web scraper"
+                "HN_QUERIES", "ai agent,llm,rag,automation,web scraper,n8n,MRR,revenue,sold my,acquired"
             ),
             hn_max_per_query=_get_int("HN_MAX_PER_QUERY", 15),
             # HN monthly hiring threads (whoishiring bot): "Who is hiring?", "Who wants to
@@ -306,7 +383,7 @@ class Settings:
             # so no dead rows). ALGORA_MIN_USD drops the sub-$X micro-bounties.
             algora_orgs=_get_list(
                 "ALGORA_ORGS",
-                "calcom,documenso,tscircuit,remotion-dev,highlight,traceloop",
+                "cal,tscircuit,projectdiscovery,highlight,triggerdotdev,coollabsio,seveibar,documenso,traceloop",
             ),
             algora_min_usd=_get_float("ALGORA_MIN_USD", 20.0),
             algora_max_per_org=_get_int("ALGORA_MAX_PER_ORG", 15),
@@ -318,6 +395,7 @@ class Settings:
             remotive_max_per_query=_get_int("REMOTIVE_MAX_PER_QUERY", 10),
             # GitHub quality gate: 0 = off (no extra per-repo API calls); >0 filters low-star repos.
             github_min_stars=_get_int("GITHUB_MIN_STARS", 0),
+            github_require_bounty=_get_bool("GITHUB_REQUIRE_BOUNTY", True),
             # Pipeline fairness: guarantee each source up to this many slots before the global cap.
             scan_source_floor=_get_int("SCAN_SOURCE_FLOOR", 3),
             # Wave 4 AI-curated scan: bounded concurrency for analysis + proactive per-provider
@@ -334,6 +412,46 @@ class Settings:
             scan_overfetch_factor=max(1, _get_int("SCAN_OVERFETCH_FACTOR", 2)),
             llm_analyze_max_ceiling=_get_int("LLM_ANALYZE_MAX_CEILING", 200),
             feed_topic_max_share=_get_float("FEED_TOPIC_MAX_SHARE", 0.3),
+            internshala_enabled=_get_bool("INTERNSHALA_ENABLED", True),
+            internshala_paths=_get_list(
+                "INTERNSHALA_PATHS",
+                "fresher-jobs/computer-science-jobs,fresher-jobs/software-development-jobs,"
+                "fresher-jobs/machine-learning-jobs,fresher-jobs/data-science-jobs,"
+                "fresher-jobs/artificial-intelligence-jobs,fresher-jobs/python-django-jobs,"
+                "internships/computer-science-internship/ppo-true,internships/machine-learning-internship/ppo-true,"
+                "internships/computer-science-internship,internships/machine-learning-internship,"
+                "internships/software-development-internship,internships/artificial-intelligence-ai-internship"),
+            internshala_max_per_page=_get_int("INTERNSHALA_MAX_PER_PAGE", 25),
+            unstop_enabled=_get_bool("UNSTOP_ENABLED", True),
+            unstop_max_pages=_get_int("UNSTOP_MAX_PAGES", 4),
+            jobs_max_age_big_days=_get_int("JOBS_MAX_AGE_BIG_DAYS", 45),
+            jobs_max_age_other_days=_get_int("JOBS_MAX_AGE_OTHER_DAYS", 21),
+            trustmrr_enabled=_get_bool("TRUSTMRR_ENABLED", True),
+            trustmrr_max_items=_get_int("TRUSTMRR_MAX_ITEMS", 20),
+            trustmrr_min_monthly_usd=_get_float("TRUSTMRR_MIN_MONTHLY_USD", 300.0),
+            yc_rfs_enabled=_get_bool("YC_RFS_ENABLED", True),
+            github_bounty_min_stars=_get_int("GITHUB_BOUNTY_MIN_STARS", 100),
+            github_bounty_deny_repos=_get_list("GITHUB_BOUNTY_DENY_REPOS", "securebananalabs/bug-bounty"),
+            freelancer_enabled=_get_bool("FREELANCER_ENABLED", True),
+            freelancer_queries=_get_list(
+                "FREELANCER_QUERIES",
+                "website design,landing page,wordpress,shopify,web scraping,python automation,n8n,"
+                "ai agent,chatbot,machine learning,data analysis,react website"),
+            freelancer_max_per_query=_get_int("FREELANCER_MAX_PER_QUERY", 8),
+            freelancer_min_usd=_get_float("FREELANCER_MIN_USD", 40.0),
+            freelancer_max_bids=_get_int("FREELANCER_MAX_BIDS", 40),
+            opire_enabled=_get_bool("OPIRE_ENABLED", True),
+            opire_max_pages=_get_int("OPIRE_MAX_PAGES", 3),
+            opire_min_usd=_get_float("OPIRE_MIN_USD", 20.0),
+            opire_min_stars=_get_int("OPIRE_MIN_STARS", 50),
+            superteam_enabled=_get_bool("SUPERTEAM_ENABLED", True),
+            superteam_max_items=_get_int("SUPERTEAM_MAX_ITEMS", 15),
+            superteam_min_usd=_get_float("SUPERTEAM_MIN_USD", 50.0),
+            jobs_scan_cap=_get_int("JOBS_SCAN_CAP", 300),
+            jobs_max_per_source=_get_int("JOBS_MAX_PER_SOURCE", 30),
+            jobs_foreign_cap=_get_int("JOBS_FOREIGN_CAP", 8),
+            focus_domains=_get_list("FOCUS_DOMAINS", "ai,ml,agents,rag,automation,n8n,data,scripts,web"),
+            demote_domains=_get_list("DEMOTE_DOMAINS", "cybersecurity"),
             # Wave 7 keyless job APIs
             remoteok_max_items=_get_int("REMOTEOK_MAX_ITEMS", 30),
             arbeitnow_max_pages=_get_int("ARBEITNOW_MAX_PAGES", 2),
@@ -343,10 +461,31 @@ class Settings:
             themuse_max_items=_get_int("THEMUSE_MAX_ITEMS", 30),
             himalayas_max_items=_get_int("HIMALAYAS_MAX_ITEMS", 30),
             # Wave 7 ATS boards
-            greenhouse_boards=_get_list("GREENHOUSE_BOARDS", ""),
-            lever_boards=_get_list("LEVER_BOARDS", ""),
-            ashby_boards=_get_list("ASHBY_BOARDS", ""),
-            ats_max_per_board=_get_int("ATS_MAX_PER_BOARD", 20),
+            greenhouse_boards=_get_list("GREENHOUSE_BOARDS", "groww,druva,turing,rubrik,databricks,stripe,gitlab,mongodb,harnessinc,coinbase,okta,datadog,elastic,twilio,samsara,inmobi,razorpaysoftwareprivatelimited,fivetran,hackerrank,sigmoid,anthropic,airbnb,mixpanel"),
+            lever_boards=_get_list("LEVER_BOARDS", "mindtickle,fampay,zeta,cred,meesho,paytm"),
+            ashby_boards=_get_list("ASHBY_BOARDS", "sarvam,atlan,confluent,notion,openai"),
+            ats_max_per_board=_get_int("ATS_MAX_PER_BOARD", 12),
+            smartrecruiters_companies=_get_list("SMARTRECRUITERS_COMPANIES", "BoschGroup,swiggy,freshworks,wise,canva,grab,unacademy,mindtickle,hackerrank"),
+            workday_enabled=_get_bool("WORKDAY_ENABLED", True),
+            workday_sites=_get("WORKDAY_SITES") or _default_workday_sites(),
+            workday_queries=_get_list("WORKDAY_QUERIES", "intern,graduate,associate,software engineer,analyst"),
+            workday_max_per_company=_get_int("WORKDAY_MAX_PER_COMPANY", 5),
+            amazon_enabled=_get_bool("AMAZON_ENABLED", True),
+            amazon_queries=_get_list("AMAZON_QUERIES", "software development engineer,intern,graduate,data engineer,machine learning"),
+            amazon_max_items=_get_int("AMAZON_MAX_ITEMS", 20),
+            google_careers_enabled=_get_bool("GOOGLE_CAREERS_ENABLED", True),
+            indeed_enabled=_get_bool("INDEED_ENABLED", True),
+            indeed_queries=_get_list("INDEED_QUERIES", "software engineer fresher,python developer fresher,data analyst fresher,machine learning engineer,software engineer intern,graduate engineer trainee"),
+            indeed_location=_get("INDEED_LOCATION", "India"),
+            indeed_max_days=_get_int("INDEED_MAX_DAYS", 14),
+            indeed_max_items=_get_int("INDEED_MAX_ITEMS", 40),
+            simplify_enabled=_get_bool("SIMPLIFY_ENABLED", True),
+            simplify_max_days=_get_int("SIMPLIFY_MAX_DAYS", 21),
+            simplify_max_per_list=_get_int("SIMPLIFY_MAX_PER_LIST", 20),
+            remote_boards_enabled=_get_bool("REMOTE_BOARDS_ENABLED", True),
+            jobicy_tags=_get_list("JOBICY_TAGS", "python,javascript,react,machine learning,data"),
+            remote_board_max_items=_get_int("REMOTE_BOARD_MAX_ITEMS", 12),
+            jobs_max_age_days=_get_int("JOBS_MAX_AGE_DAYS", 45),
             # Wave 7 key-gated aggregators
             adzuna_app_id=_get("ADZUNA_APP_ID"),
             adzuna_app_key=_get("ADZUNA_APP_KEY"),

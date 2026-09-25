@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from . import classify, db, dedup, jobfilter
+from . import classify, db, dedup, ideaquality, jobfilter, jobquality
 from .config import settings
 from .currency import CurrencyConverter
 from .models import RawItem
@@ -103,6 +103,7 @@ def run(sources: Iterable[Source], *, scan_cap: int | None = None, triage: "LLMT
     # One converter for the whole run: it loads the day's FX rates lazily on the first
     # priced item and holds them in memory, so a run makes at most one FX call (§11).
     converter = CurrencyConverter(conn)
+    profile = db.get_profile(conn)  # résumé + grad year: used by the deterministic jobs gates/ranking
 
     stats = {"fetched": 0, "skipped": 0, "triaged_out": 0, "capped": 0, "inserted": 0,
              "merged": 0, "updated": 0, "flagged": 0, "closed": 0, "source_errors": 0}
@@ -151,10 +152,23 @@ def run(sources: Iterable[Source], *, scan_cap: int | None = None, triage: "LLMT
                     if item.application_deadline and item.application_deadline < today:
                         stats["skipped"] += 1
                         continue
-                    drop, _reason = jobfilter.job_ineligible(item.title, item.description or "")
+                    desc = item.description or ""
+                    drop, _reason = jobfilter.job_ineligible(item.title, desc)
+                    if not drop and jobquality.non_tech_role(item.title):
+                        drop, _reason = True, "non-tech-role"
+                    if not drop:
+                        drop, _reason = jobquality.scam_check(item.title, desc)
+                    if not drop:
+                        drop, _reason = jobquality.batch_check(
+                            item.title, desc, int(profile.get("grad_year") or 2027))
                     if drop:
                         stats["skipped"] += 1
                         continue
+                    # Rank by fit (not just recency) so the store cap keeps the best India-first,
+                    # job-over-internship postings. relevance is unused for jobs otherwise.
+                    item.relevance = jobquality.ingest_rank(
+                        item.title, desc, item.location, item.work_mode,
+                        profile.get("resume_text") or "", profile.get("preferred_roles") or "")
                     source_kept.append(item)
                     continue
                 # Vague-post gate: drop short, reward-free items before the relevance
@@ -168,12 +182,20 @@ def run(sources: Iterable[Source], *, scan_cap: int | None = None, triage: "LLMT
                 if classify.is_seeking_work(item):
                     stats["skipped"] += 1
                     continue
+                # Legitimacy gate (Wave 10): an Ideas item must be a paid task, explicit market demand,
+                # or a real product — self-ads, micro-tasks, showcases, news and rants never store.
+                if item.section == "ideas" and ideaquality.idea_kind(item) is None:
+                    stats["skipped"] += 1
+                    continue
                 # Noise gate (Wave 6): drop deterministic junk — repo bug/CI/chore issues, docs,
                 # support questions, pure discussion — so it never consumes a store-cap slot. This
                 # replaces the LLM as the visibility gate (the feed now shows every stored item and
                 # the AI only highlights); dropping (not storing) mirrors the gates above and
                 # maximizes the good items that fill the limit. A paid/build/competition signal
                 # overrides inside is_noise, so a bounty issue is never dropped here.
+                if settings.github_require_bounty and classify.is_unpaid_github(item):
+                    stats["skipped"] += 1
+                    continue
                 if classify.is_noise(item.title, item.signals, item.source_name):
                     stats["skipped"] += 1
                     continue
@@ -186,11 +208,13 @@ def run(sources: Iterable[Source], *, scan_cap: int | None = None, triage: "LLMT
                     continue
                 source_kept.append(item)
             # Per-source cap: keep only the top-N by relevance so one noisy source can't flood.
+            per_source_cap = (settings.jobs_max_per_source if source.section == "jobs"
+                              else settings.max_items_per_source)
             source_kept.sort(key=_rank_key, reverse=True)
-            stats["capped"] += max(0, len(source_kept) - settings.max_items_per_source)
-            kept.extend(source_kept[: settings.max_items_per_source])
+            stats["capped"] += max(0, len(source_kept) - per_source_cap)
+            kept.extend(source_kept[:per_source_cap])
             completed.add(source.name)
-            shown = min(len(source_kept), settings.max_items_per_source)
+            shown = min(len(source_kept), per_source_cap)
             print(f"[scrape] source={source.name}: kept {shown} of {len(source_kept)} relevant")
 
         # Global scan cap: store only the best items across all sources. `scan_cap` lets the

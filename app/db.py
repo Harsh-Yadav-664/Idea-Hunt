@@ -184,6 +184,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
         # rows stay NULL), and this column exists to retro-flag the already-stored legacy junk
         # (bug reports / docs / discussion) so the feed hides it without a re-scrape.
         ("is_noise", "INTEGER"),
+        # Wave 9 columns (2026-09): deterministic self score (0-100, no LLM) + its breakdown JSON,
+        # so items the AI never analyzed still carry a score. See app/selfscore.py.
+        ("self_score", "REAL"), ("self_breakdown", "TEXT"),
+        # Wave 10 column (2026-09): Ideas legitimacy kind — paid_task / demand / product (see
+        # app/ideaquality.py). NULL on jobs/competitions and on rows not yet reclassified.
+        ("idea_kind", "TEXT"),
         # Wave 7 columns (2026-08): the Jobs tab. Jobs are a parallel pipeline — their own ingest
         # branch, résumé matcher, and feed — so these are all nullable and only ever set on
         # section='jobs' rows. Four are SOURCE-KNOWN (filled at ingest by the job source, shown even
@@ -540,7 +546,7 @@ def save_profile(
 
 # You set these (§12); the scraper never does. Default views hide the two "closed off"
 # ones so you don't re-see what you've shipped or dismissed.
-VALID_PERSONAL_STATUS = ("new", "interested", "doing", "done", "ignored")
+VALID_PERSONAL_STATUS = ("new", "interested", "doing", "done", "ignored", "applied")
 _HIDDEN_PERSONAL = ("done", "ignored")
 
 # Market Radar sort orders (§14). "radar" is the Wave 6 mixed-feed default: AI-approved
@@ -550,8 +556,17 @@ _HIDDEN_PERSONAL = ("done", "ignored")
 # "score" is the intelligence-first alternative; under DESC, SQLite puts NULL scores last, so
 # unanalyzed items sink below scored ones. "effort" lists the shortest builds first while pushing
 # unknown-effort (NULL) rows to the end.
+_SELF = "COALESCE(i.self_score, 0)"
+_BLEND = ("(CASE WHEN i.opportunity_score IS NOT NULL "
+          "THEN 0.6 * i.opportunity_score + 0.4 * COALESCE(i.self_score, 0) "
+          "ELSE COALESCE(i.self_score, 0) END)")
 _SORTS = {
-    "radar": "(i.is_opportunity = 1) DESC, COALESCE(i.opportunity_score, 0) DESC, i.last_seen_at DESC",
+    # One scale for every item: the deterministic self score (money, directness, fit, freshness...), with
+    # the AI's verdict as a nudge — approved +8; a rejection is already capped inside the self score.
+    # (A hard "AI-approved first" tier let a $40 approved gig outrank an unanalyzed $8,000 bounty.)
+    "radar": "(COALESCE(i.self_score, 0) + CASE WHEN i.is_opportunity = 1 THEN 8 ELSE 0 END) DESC, "
+             "i.last_seen_at DESC",
+    "self": _SELF + " DESC, i.last_seen_at DESC",
     "score": "i.opportunity_score DESC, i.reward_usd DESC, i.last_seen_at DESC",
     "reward": "i.reward_usd DESC, i.last_seen_at DESC",
     "recency": "i.last_seen_at DESC, i.opportunity_score DESC",
@@ -772,6 +787,7 @@ def list_items(
     max_hours: float | None = None,
     difficulty: str | None = None,
     build_type: str | None = None,    # LLM-inferred build type filter (n8n-workflow, etc.)
+    kind: str | None = None,          # Wave 10 idea kind: paid_task / demand / product
     sort: str | None = None,
     show_hidden: bool = False,
     limit: int = 200,
@@ -813,6 +829,9 @@ def list_items(
     if max_usd is not None:
         where.append("i.reward_usd <= ?")
         params.append(max_usd)
+    if kind:
+        where.append("i.idea_kind = ?")
+        params.append(kind)
     if signal:
         where.append("i.signals LIKE ?")
         params.append(f'%"{signal}"%')
@@ -840,9 +859,10 @@ def list_items(
                i.reward_amount, i.reward_currency, i.reward_usd, i.reward_inr,
                i.valuation_amount, i.valuation_currency,
                i.est_earning_low, i.est_earning_high, i.earning_currency, i.earning_model,
-               i.opportunity_score, i.est_hours, i.difficulty, i.build_type,
+               i.opportunity_score, i.self_score, i.self_breakdown, i.idea_kind, i.est_hours, i.difficulty, i.build_type,
                i.is_opportunity, i.analyzed_at, i.personal_status, i.listing_status, i.posted_date,
-               i.last_seen_at, i.possible_duplicate_of,
+               i.last_seen_at, i.possible_duplicate_of, substr(i.description, 1, 260) AS snippet,
+               (SELECT GROUP_CONCAT(DISTINCT s.source_name) FROM item_sources s WHERE s.item_id = i.id) AS sources,
                (SELECT COUNT(*) FROM item_sources s WHERE s.item_id = i.id) AS source_count
           FROM items i
          WHERE {' AND '.join(where)}
@@ -897,9 +917,10 @@ def facet_counts(conn: sqlite3.Connection, *, section: str | None = None,
         where.append("listing_status != 'closed'")
         where.append("(is_noise IS NULL OR is_noise = 0)")  # Wave 6: facets count every non-noise item
     rows = conn.execute(
-        f"SELECT signals, domains, build_type FROM items WHERE {' AND '.join(where)}", params
+        f"SELECT signals, domains, build_type, idea_kind FROM items WHERE {' AND '.join(where)}", params
     ).fetchall()
 
+    kinds: dict[str, int] = {}
     signals: dict[str, int] = {}
     domains: dict[str, int] = {}
     build_types: dict[str, int] = {}
@@ -916,8 +937,12 @@ def facet_counts(conn: sqlite3.Connection, *, section: str | None = None,
         bt = r["build_type"]
         if bt:
             build_types[bt] = build_types.get(bt, 0) + 1
+        if r["idea_kind"]:
+            kinds[r["idea_kind"]] = kinds.get(r["idea_kind"], 0) + 1
     signals["all"] = total
-    return {"signals": signals, "domains": domains, "build_types": build_types, "total": total}
+    kinds["all"] = total
+    return {"signals": signals, "domains": domains, "build_types": build_types, "kinds": kinds,
+            "total": total}
 
 
 # ── Wave 7 jobs: dedicated match + read path (parallel to analyze/list_items) ─────────
@@ -990,7 +1015,12 @@ def save_jobmatch(
     conn.execute(f"UPDATE items SET {', '.join(sets)} WHERE id = ?", params)
 
 
-def list_jobs(
+def list_jobs(conn: sqlite3.Connection, **kw) -> list[sqlite3.Row]:
+    """The Jobs feed rows (see list_jobs_with_alts). Kept as the simple rows-only entry point."""
+    return list_jobs_with_alts(conn, **kw)[0]
+
+
+def list_jobs_with_alts(
     conn: sqlite3.Connection,
     *,
     role_type: str | None = None,
@@ -1001,37 +1031,48 @@ def list_jobs(
     include_expired: bool = False,
     today: str | None = None,
     limit: int = 200,
-) -> list[sqlite3.Row]:
+    location: str = "smart",
+    include_ignored: bool = False,
+    kind: str = "all",
+    sort: str = "best",
+    max_age_days: int | None = None,
+    ppo_only: bool = False,
+    winter_only: bool = False,
+    min_lpa: float | None = None,
+) -> tuple[list[dict], dict[int, list[dict]]]:
     """The read behind the Jobs feed — dedicated (NOT list_items), so the Ideas feed is untouched.
 
-    Always scoped to open section='jobs' rows. `eligible_only` (default) hides LLM-rejected jobs
-    (is_opportunity=0) while KEEPING not-yet-matched ones (NULL), so a fresh scan shows results
-    before the matcher finishes. Expired listings (application_deadline before `today`) are hidden
-    unless include_expired.
+    Scoped to open section='jobs' rows. Hidden by default: LLM-rejected (is_opportunity=0; unrated rows
+    stay), expired (deadline passed), stale (posted more than `max_age_days` ago with no open deadline),
+    and ignored. Every row gets a deterministic priority (app/jobrank.py) — fit, freshness, 2027 fit,
+    company, package, competition, source trust, PPO / winter timing for internships — returned under
+    row["rank"].
 
-    Ordering (the user's 'show all, rank India first' choice): eligible first, then India/remote-
-    workable roles ahead of foreign ones, then best résumé match, then recency. Foreign roles are
-    ranked DOWN, never hidden. The SQL returns rows already in match/recency order; a STABLE Python
-    sort by (eligible-first, location_rank) then lifts India/remote to the top while preserving that
-    match order within each group. location_rank is deterministic (reads the stored location/
-    work_mode), so it also ranks not-yet-matched rows correctly. The jobs table is small, so we
-    fetch under a safety cap and slice to `limit` after re-ranking (SQL-only LIMIT would truncate
-    India rows with lower match scores before the India-first lift)."""
-    from .sources._jobutil import location_rank  # lazy: avoid any import-time cycle via app.sources
+    `kind`: jobs (full-time / new-grad) | internships | all. `sort`: best (India/remote first, then
+    priority) | newest | pay | company | match. Location: smart (India + remote, foreign capped) |
+    india | remote | international | all. The same posting listed on several boards / cities collapses
+    into one card (`alts`), never across location buckets."""
+    from datetime import date
 
+    from . import jobquality, jobrank
+    from .config import settings
+    from .sources._jobutil import location_label
+
+    today_s = today or now_iso()[:10]
+    today_d = date.fromisoformat(today_s)
     where = ["i.section = 'jobs'", "i.listing_status != 'closed'"]
     params: list = []
+    if not include_ignored:
+        where.append("i.personal_status != 'ignored'")
     if eligible_only:
         where.append("(i.is_opportunity IS NULL OR i.is_opportunity = 1)")
     if not include_expired:
         where.append("(i.application_deadline IS NULL OR i.application_deadline >= ?)")
-        params.append(today or now_iso()[:10])
-    for col, val in (("role_type", role_type), ("work_mode", work_mode),
-                     ("match_tier", match_tier), ("company_tier", company_tier)):
+        params.append(today_s)
+    for col, val in (("role_type", role_type), ("work_mode", work_mode), ("match_tier", match_tier)):
         if val:
             where.append(f"i.{col} = ?")
             params.append(val)
-    params.append(max(limit, 2000))  # safety cap on the fetch; re-rank + slice to `limit` below
     rows = conn.execute(
         f"""
         SELECT i.id, i.section, i.title, i.canonical_url, i.description,
@@ -1040,25 +1081,85 @@ def list_jobs(
                i.match_tier, i.match_score, i.is_opportunity,
                i.valuation_amount, i.valuation_currency,
                i.application_deadline, i.posted_date, i.analyzed_at,
-               i.personal_status, i.listing_status, i.last_seen_at,
-               i.analysis_json
+               i.personal_status, i.listing_status, i.last_seen_at, i.first_seen_at,
+               i.analysis_json,
+               (SELECT GROUP_CONCAT(DISTINCT s.source_name) FROM item_sources s WHERE s.item_id = i.id) AS sources
           FROM items i
          WHERE {' AND '.join(where)}
-         ORDER BY {_SORTS['match']}
-         LIMIT ?
+         LIMIT 5000
         """,
         params,
     ).fetchall()
 
-    # Stable re-rank: eligible (is_opportunity=1) first, then India/remote (location_rank 0) ahead
-    # of foreign (1). sorted() is stable, so the SQL's match_score/posted order survives within each
-    # group — we only lift India/remote up, we don't disturb the match ordering.
-    rows = sorted(
-        rows,
-        key=lambda r: (0 if r["is_opportunity"] == 1 else 1,
-                       location_rank(r["location"], r["work_mode"])),
-    )
-    return rows[:limit]
+    profile = get_profile(conn)
+    max_age = settings.jobs_max_age_days if max_age_days is None else max_age_days
+    out: list[dict] = []
+    for r in rows:
+        d = {k: r[k] for k in r.keys()}
+        rk = jobrank.rank_job(d, profile, today_d)
+        d["rank"] = rk
+        d["loc_label"] = location_label(d["location"], d["work_mode"])
+        if not include_expired and max_age and rk["age_days"] is not None and rk["age_days"] > max_age                 and not (d["application_deadline"] and d["application_deadline"] >= today_s):
+            continue
+        if kind == "jobs" and rk["internship"] or kind == "internships" and not rk["internship"]:
+            continue
+        if company_tier and (rk["company_tier"] or "") != company_tier:
+            continue
+        if ppo_only and not rk["ppo"] or winter_only and not rk["winter"]:
+            continue
+        if min_lpa and not (rk["yearly_inr"] and rk["yearly_inr"] >= min_lpa * 100_000):
+            continue
+        out.append(d)
+
+    def by_best(d):
+        return (0 if d["loc_label"] != "foreign" or location in ("international", "all") else 1, -d["rank"]["score"])
+
+    sorters = {
+        "newest": lambda d: (d["posted_date"] or d["first_seen_at"] or "")[:10],
+        "pay": lambda d: d["rank"]["yearly_inr"] or 0,
+        "company": lambda d: ({"big": 3, "mid": 2}.get(d["rank"]["company_tier"] or "", 1), d["rank"]["score"]),
+        "match": lambda d: (d["match_score"] if d["match_score"] is not None else -1, d["rank"]["score"]),
+    }
+    if sort in sorters:
+        out.sort(key=sorters[sort], reverse=True)
+    else:
+        out.sort(key=by_best)
+
+    alts: dict[int, list[dict]] = {}
+    reps: dict[str, int] = {}
+    deduped = []
+    for d in out:
+        key = jobquality.job_key(d["company"], d["title"])
+        if key is not None:
+            key = f"{key}|{d['loc_label']}"
+            if key in reps:
+                alts.setdefault(reps[key], []).append(
+                    {"id": d["id"], "location": d["location"], "url": d["canonical_url"]})
+                continue
+            reps[key] = d["id"]
+        deduped.append(d)
+    rows_out = deduped
+    location = (location or "smart").lower()
+    if location in ("india", "remote", "international"):
+        want = "foreign" if location == "international" else location
+        rows_out = [d for d in rows_out if d["loc_label"] == want]
+    elif location == "smart":
+        foreign_cap, seen_foreign, kept = get_foreign_cap(), 0, []
+        for d in rows_out:
+            if d["loc_label"] == "foreign":
+                seen_foreign += 1
+                if seen_foreign > foreign_cap:
+                    continue
+            kept.append(d)
+        rows_out = kept
+    rows_out = rows_out[:limit]
+    return rows_out, {d["id"]: alts[d["id"]] for d in rows_out if d["id"] in alts}
+
+
+def get_foreign_cap() -> int:
+    from .config import settings
+
+    return max(0, settings.jobs_foreign_cap)
 
 
 def job_facets(conn: sqlite3.Connection, *, include_expired: bool = False,
@@ -1067,16 +1168,31 @@ def job_facets(conn: sqlite3.Connection, *, include_expired: bool = False,
     plus eligible/ineligible/unrated tallies (for the 'eligible only' toggle) and a total. Scoped
     like list_jobs' default view (open, non-expired) so a chip's number matches what picking it
     shows. NULL is_opportunity = not yet matched (unrated)."""
-    where = ["section = 'jobs'", "listing_status != 'closed'"]
+    where = ["section = 'jobs'", "listing_status != 'closed'", "personal_status != 'ignored'"]
     params: list = []
     if not include_expired:
         where.append("(application_deadline IS NULL OR application_deadline >= ?)")
         params.append(today or now_iso()[:10])
-    rows = conn.execute(
-        f"""SELECT role_type, work_mode, match_tier, company_tier, is_opportunity
+    raw_rows = conn.execute(
+        f"""SELECT role_type, work_mode, match_tier, company_tier, is_opportunity,
+                   company, title, location
               FROM items WHERE {' AND '.join(where)}""",
         params,
     ).fetchall()
+    # Count what the feed shows: the same posting listed twice (per location bucket) counts once.
+    from . import jobquality
+    from .sources._jobutil import location_label
+
+    seen: set[str] = set()
+    rows = []
+    for r in raw_rows:
+        key = jobquality.job_key(r["company"], r["title"])
+        if key is not None:
+            key = f"{key}|{location_label(r['location'], r['work_mode'])}"
+            if key in seen:
+                continue
+            seen.add(key)
+        rows.append(r)
     role_types: dict[str, int] = {}
     work_modes: dict[str, int] = {}
     match_tiers: dict[str, int] = {}

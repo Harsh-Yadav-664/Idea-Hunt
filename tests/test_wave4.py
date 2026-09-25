@@ -284,11 +284,12 @@ def test_pipeline_isolates_failure_and_stamps_sections(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline.db, "connect", fake_connect)   # never touch the real DB
     monkeypatch.setattr(pipeline, "settings", SimpleNamespace(
         scan_item_cap=0, min_relevance=1, max_items_per_source=100,
-        scan_source_floor=0, listing_grace_days=30))
+        scan_source_floor=0, listing_grace_days=30,
+        jobs_max_per_source=100, github_require_bounty=True))
 
     ideas = FakeSource("fake_ideas", "ideas", [
-        _item("fake_ideas", "https://x.test/i1", "Build an AI automation agent",
-              "A reusable automation workflow productized for small teams to run n8n jobs."),
+        _item("fake_ideas", "https://x.test/i1", "[HIRING] Build an AI automation agent",
+              "Looking for a developer: a reusable automation workflow for small teams to run n8n jobs."),
     ])
     comps = FakeSource("fake_comps", "competitions", [
         _item("fake_comps", "https://x.test/c1", "AI hackathon: build an ML pipeline",
@@ -306,7 +307,7 @@ def test_pipeline_isolates_failure_and_stamps_sections(tmp_path, monkeypatch):
     rows = {r["title"]: r["section"] for r in c.execute("SELECT title, section FROM items")}
     c.close()
     assert rows == {
-        "Build an AI automation agent": "ideas",
+        "[HIRING] Build an AI automation agent": "ideas",
         "AI hackathon: build an ML pipeline": "competitions",
     }
 

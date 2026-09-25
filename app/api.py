@@ -64,7 +64,7 @@ def _loads(raw) -> list:
 # ── Wave 5 feed diversity cap ──────────────────────────────────────────────────────────
 # Topics ranked specific → generic. _primary_topic picks the FIRST match, so an n8n item is
 # "n8n" (not the broader "automation") and can't dodge the per-topic cap through a generic tag.
-_TOPIC_ORDER = ("n8n", "rag", "agents", "ml", "ai", "cybersecurity", "devops", "data",
+_TOPIC_ORDER = ("n8n", "rag", "agents", "ml", "ai", "web", "cybersecurity", "devops", "data",
                 "automation", "scripts", "tools")
 
 
@@ -126,6 +126,7 @@ def api_items(
     max_hours: float | None = None,
     difficulty: str | None = None,
     build_type: str | None = None,
+    kind: str | None = None,
     sort: str | None = None,
     show_hidden: bool = False,
     limit: int = 200,
@@ -141,7 +142,7 @@ def api_items(
             conn, category=category, section=section, signal=signal, domain=domain,
             personal_status=status, currency=currency, min_usd=min_usd, max_usd=max_usd,
             min_score=min_score, max_hours=max_hours, difficulty=difficulty,
-            build_type=build_type, sort=sort, show_hidden=show_hidden, limit=limit,
+            build_type=build_type, kind=kind, sort=sort, show_hidden=show_hidden, limit=limit,
         )
         facets = db.facet_counts(conn, section=section, show_hidden=show_hidden)
         categories = db.category_counts(conn, section=section, show_hidden=show_hidden)
@@ -156,11 +157,12 @@ def api_items(
         # filter) cap any one topic's share so n8n can't flood it, trimming to the display cap.
         # A domain filter means the user chose that topic — show it all, uncapped. Counts/facets
         # above stay over the full vetted pool, so the badges still reflect everything.
-        if not show_hidden and not domain:
+        if not show_hidden and not domain and not kind:
             items = _diversify(items, limit=min(limit, settings.scan_item_cap),
                                max_share=settings.feed_topic_max_share)
         return {"items": items, "signals": facets["signals"],
                 "domains": facets["domains"], "build_types": facets["build_types"],
+                "kinds": facets["kinds"],
                 "categories": categories, "total": facets["total"]}
     finally:
         conn.close()
@@ -388,29 +390,55 @@ def api_jobs(
     eligible_only: bool = True,
     include_expired: bool = False,
     limit: int = 200,
+    location: str = "smart",
+    include_ignored: bool = False,
+    kind: str = "jobs",
+    sort: str = "best",
+    max_age_days: int | None = None,
+    ppo_only: bool = False,
+    winter_only: bool = False,
+    min_lpa: float | None = None,
 ) -> dict:
-    """The Jobs feed: résumé-rated, eligibility-filtered, non-expired listings with direct apply
-    links, ordered best-match-first. `eligible_only` (default) hides LLM-rejected roles but keeps
-    not-yet-matched ones, so results show the moment a scan stores them, before matching finishes.
-    Returns the jobs, the filter-chip facets, and whether a résumé is saved (drives the UI banner)."""
+    """The Jobs feed: eligible, fresh, non-expired listings with direct apply links, each carrying a
+    deterministic priority (row["rank"]: score, label, parts, package, posted age, 2027 fit, PPO /
+    winter flags). `kind` = jobs | internships | all. Returns the jobs, per-tab counts, the filter
+    facets, and whether a résumé is saved (drives the UI banner)."""
     conn = db.connect()
     try:
         db.init_schema(conn)
-        rows = db.list_jobs(
-            conn, role_type=role_type, work_mode=work_mode, match_tier=match_tier,
-            company_tier=company_tier, eligible_only=eligible_only,
-            include_expired=include_expired, limit=limit,
-        )
+        common = dict(role_type=role_type, work_mode=work_mode, match_tier=match_tier,
+                      company_tier=company_tier, eligible_only=eligible_only,
+                      include_expired=include_expired, location=location,
+                      include_ignored=include_ignored, max_age_days=max_age_days, min_lpa=min_lpa)
+        rows, alts = db.list_jobs_with_alts(conn, kind=kind, sort=sort, limit=limit,
+                                            ppo_only=ppo_only, winter_only=winter_only, **common)
+        counts = {k: db.list_jobs_with_alts(conn, kind=k, limit=5000, **common)[0]
+                  for k in ("jobs", "internships", "all")}
+        interns = counts["internships"]
+        tabs = {k: len(v) for k, v in counts.items()}
+        tabs.update(ppo=sum(1 for d in interns if d["rank"]["ppo"]),
+                    winter=sum(1 for d in interns if d["rank"]["winter"]),
+                    big=sum(1 for d in counts["all"] if d["rank"]["company_tier"] == "big"))
+        from . import jobquality
+
+        prof = db.get_profile(conn)
         jobs = []
-        for r in rows:
-            d = _as_dict(r)
-            d["match"] = _job_analysis(r["analysis_json"])
-            d.pop("analysis_json", None)
+        for d in rows:
+            d = dict(d)
+            d["alts"] = alts.get(d["id"], [])
+            if d.get("match_score") is None:  # unrated → free résumé-overlap hint for the card
+                d["prescore"] = jobquality.prescore(
+                    d["title"], d.get("description") or "", prof.get("resume_text") or "",
+                    prof.get("preferred_roles") or "")
+            d["match"] = _job_analysis(d.pop("analysis_json", None))
+            d["description"] = (d.get("description") or "")[:600]
             jobs.append(d)
         return {
             "jobs": jobs,
+            "tabs": tabs,
             "facets": db.job_facets(conn, include_expired=include_expired),
-            "has_resume": db.get_profile(conn)["has_resume"],
+            "has_resume": prof["has_resume"],
+            "grad_year": prof.get("grad_year") or 2027,
         }
     finally:
         conn.close()
@@ -425,8 +453,15 @@ def api_jobs_export(
     eligible_only: bool = True,
     include_expired: bool = False,
     limit: int = 500,
+    location: str = "smart",
+    kind: str = "jobs",
+    sort: str = "best",
+    max_age_days: int | None = None,
+    ppo_only: bool = False,
+    winter_only: bool = False,
+    min_lpa: float | None = None,
 ):
-    """Export current filtered Jobs view as a downloadable CSV file."""
+    """Export the current filtered Jobs view (same filters/sort as /api/jobs) as a CSV file."""
     from fastapi.responses import StreamingResponse
 
     conn = db.connect()
@@ -435,19 +470,25 @@ def api_jobs_export(
         rows = db.list_jobs(
             conn, role_type=role_type, work_mode=work_mode, match_tier=match_tier,
             company_tier=company_tier, eligible_only=eligible_only,
-            include_expired=include_expired, limit=limit,
+            include_expired=include_expired, limit=limit, location=location, kind=kind, sort=sort,
+            max_age_days=max_age_days, ppo_only=ppo_only, winter_only=winter_only, min_lpa=min_lpa,
         )
         jobs = []
         for r in rows:
-            d = _as_dict(r)
-            d["match"] = _job_analysis(r["analysis_json"])
-            d.pop("analysis_json", None)
+            d = dict(r)
+            d["match"] = _job_analysis(d.pop("analysis_json", None))
+            rk = d.get("rank") or {}
+            d.update(priority=rk.get("score"), priority_label=rk.get("label"), package=rk.get("pay_label"),
+                     posted_days_ago=rk.get("age_days"), batch_fit=rk.get("grad_fit"),
+                     company_size=rk.get("company_tier"), ppo=rk.get("ppo"), winter=rk.get("winter"),
+                     sources=d.get("sources"))
             jobs.append(d)
     finally:
         conn.close()
 
     _CSV_COLS = [
-        "id", "title", "company", "location", "role_type", "work_mode",
+        "priority", "priority_label", "id", "title", "company", "company_size", "location", "role_type",
+        "work_mode", "package", "posted_days_ago", "batch_fit", "ppo", "winter", "sources",
         "company_tier", "match_score", "match_tier", "experience_required_years",
         "application_deadline", "valuation_amount", "valuation_currency",
         "posted_date", "canonical_url", "is_expired", "created_at",
@@ -540,18 +581,14 @@ def _run_worker(steps: list[str], sources: list[str] | None, scan_limit: int | N
     # to judge, ANALYZE the whole stored pool (bounded by the ceiling so a big over-fetch can't run
     # away on tokens), and the feed's is_opportunity=1 filter + display cap surface only the good
     # ones. These are computed before the loop so `analyze` uses them even if `scrape` isn't run.
-    display_cap = scan_limit if scan_limit else settings.scan_item_cap
-    store_cap = display_cap * max(1, settings.scan_overfetch_factor)
-    analyze_cap = min(store_cap, settings.llm_analyze_max_ceiling)
+    from . import scan as scan_mod
+
+    display_cap, store_cap, analyze_cap = scan_mod.caps(scan_limit)
 
     try:
         for step in steps:
             _run_set(step=step)
             if step == "scrape":
-                from .pipeline import run as run_pipeline
-                from .llm import get_provider_for
-                from .triage import LLMTriage
-
                 # Section-scoped scan: an explicit source subset wins; otherwise scan the
                 # requested section's group (default Ideas), mirroring the CLI's `--section`.
                 names = sources or SECTION_SOURCES.get(section or "ideas", list(SOURCES))
@@ -559,15 +596,9 @@ def _run_worker(steps: list[str], sources: list[str] | None, scan_limit: int | N
                 if unknown:
                     raise ValueError(f"unknown source(s): {', '.join(unknown)}")
 
-                triage = None
-                if settings.llm_triage_enabled:
-                    provider = get_provider_for("triage")
-                    if provider:
-                        triage = LLMTriage(provider)
-
                 _run_log(f"Scraping {', '.join(names)} (store cap={store_cap}, "
                          f"display cap={display_cap})…")
-                st = run_pipeline([SOURCES[n]() for n in names], scan_cap=store_cap, triage=triage)
+                st = scan_mod.scrape([SOURCES[n]() for n in names], scan_limit)
                 stored = st["inserted"] + st["merged"] + st["updated"] + st["flagged"]
                 msg = (f"Scrape done — fetched {st['fetched']}, stored {stored} "
                        f"(new {st['inserted']}, merged {st['merged']}), closed {st['closed']}")

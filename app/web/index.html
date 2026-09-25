@@ -113,6 +113,11 @@
   .vbadge { display:inline-block; font-size:10px; font-weight:700; padding:1px 7px; border-radius:999px;
             background:var(--accent); color:#06122b; white-space:nowrap; }
   .icraw { color:var(--mut); font-style:italic; }
+  .kbadge { display:inline-block; font-size:10.5px; font-weight:700; padding:1px 8px; border-radius:999px; margin-right:6px; }
+  .kbadge.paid_task { background:rgba(46,160,67,.18); color:#3fb950; border:1px solid rgba(46,160,67,.45); }
+  .kbadge.demand { background:rgba(210,153,34,.16); color:#d29922; border:1px solid rgba(210,153,34,.45); }
+  .kbadge.product { background:rgba(88,166,255,.14); color:#58a6ff; border:1px solid rgba(88,166,255,.45); }
+  .srcname { font-size:10.5px; color:var(--mut); margin-left:6px; }
   .comp-badge { display:inline-block; font-size:10.5px; padding:1px 8px; border-radius:999px;
                 background:#2a2410; color:#e3c766; border:1px solid #5c4d18; white-space:nowrap; }
   /* ── Jobs section (Wave 7): résumé panel + résumé-matched job feed ─────────────────── */
@@ -179,6 +184,26 @@
   .jcard.loc-foreign { border-color:#5c4d18; background:linear-gradient(180deg,#2a2410,var(--panel) 75%); }   /* onsite-abroad roles are highlighted */
   .jmeta { display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:12px; color:var(--mut); }
   .jcloses { color:var(--warn); font-size:11.5px; }
+  .score.selfs { background:transparent; border:1px solid var(--muted,#888); color:var(--muted,#888); margin-left:4px; font-size:11px; }
+  .jcloses.urgent { color:#e5484d; font-weight:600; }
+  .jtabs { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:12px 22px 0; }
+  .jtoggles { display:flex; gap:14px; margin-left:12px; font-size:12.5px; color:var(--mut); }
+  .jtoggles label { display:flex; gap:5px; align-items:center; cursor:pointer; }
+  .prio { display:inline-flex; gap:5px; align-items:baseline; white-space:nowrap; font-size:11px; font-weight:700;
+          padding:3px 10px; border-radius:999px; border:1px solid var(--line); background:var(--chip); color:var(--mut); cursor:help; }
+  .prio b { font-size:13px; }
+  .prio.p-top { background:#12351d; color:#5fd882; border-color:#2c5c39; }
+  .prio.p-strong { background:#152840; color:#7fb2ff; border-color:#2a4570; }
+  .prio.p-good { background:#2a2410; color:#e3c766; border-color:#5c4d18; }
+  .bigco { font-size:10.5px; font-weight:700; color:#f0b429; margin-left:4px; }
+  .gradok { font-size:10.5px; font-weight:700; color:#5fd882; border:1px solid #2c5c39; border-radius:999px; padding:1px 7px; }
+  .gradok.soft { color:#8fcf9f; border-color:var(--line); font-weight:600; }
+  .ppo { font-size:10.5px; font-weight:700; color:#c792ea; border:1px solid #5a3d78; border-radius:999px; padding:1px 7px; }
+  .season { font-size:10.5px; font-weight:600; color:#7fdbff; border:1px solid #1f5c6e; border-radius:999px; padding:1px 7px; }
+  .season.late { color:var(--mut); border-color:var(--line); }
+  .jsalary.pay { color:#e3c766; font-weight:600; }
+  .jage { font-size:11.5px; } .jage.fresh { color:#5fd882; font-weight:600; } .jage.old { color:var(--mut); opacity:.8; }
+  .jstatus { margin-left:auto; margin-right:8px; font-size:12px; }
   .jsalary { color:var(--mut); font-size:11.5px; }
   .jreason { color:var(--mut); font-size:12.5px; line-height:1.45; }
   .jskills { display:flex; flex-wrap:wrap; gap:4px; }
@@ -268,8 +293,9 @@
   <div class="filters">
     <label>Sort
       <select id="sort">
-        <option value="radar">Analyzed first</option>
-        <option value="score">Best score</option>
+        <option value="radar">Best overall (default)</option>
+        <option value="score">Best AI score</option>
+        <option value="self">Best self score</option>
         <option value="reward">Highest reward</option>
         <option value="recency">Most recent</option>
         <option value="effort">Least effort</option>
@@ -359,8 +385,31 @@
     Jobs still scan without it; you just won't get personalized strong→weak ratings.
   </div>
   <!-- Jobs filters (own axis — role / work-mode / match tier / company tier). -->
+  <!-- Jobs vs Internships: a 2027 grad in 7th sem wants eligible full-time roles first; internships
+       (esp. PPO-convertible and winter / 6-month ones) are the second track. -->
+  <nav class="jtabs" id="jtabs"></nav>
   <div class="jfilters" id="jfilters">
-    <label>Role <select id="jf-role"><option value="">All</option></select></label>
+    <label>Sort
+      <select id="jf-sort">
+        <option value="best">Best chance (default)</option><option value="newest">Newest first</option>
+        <option value="pay">Highest pay</option><option value="company">Biggest company</option>
+        <option value="match">Best résumé match</option>
+      </select>
+    </label>
+    <label>Location
+      <select id="jf-loc">
+        <option value="smart">India first (default)</option><option value="india">India only</option>
+        <option value="remote">Remote</option><option value="international">International</option>
+        <option value="all">Everything</option>
+      </select>
+    </label>
+    <label>Posted within
+      <select id="jf-age">
+        <option value="">45 days (default)</option><option value="3">3 days</option><option value="7">7 days</option>
+        <option value="14">14 days</option><option value="30">30 days</option><option value="90">90 days</option>
+      </select>
+    </label>
+    <label>Min package <input type="number" id="jf-lpa" min="0" step="1" placeholder="LPA" style="width:64px" /></label>
     <label>Work mode <select id="jf-mode"><option value="">All</option></select></label>
     <label>Match
       <select id="jf-tier">
@@ -368,9 +417,15 @@
         <option value="good">Good</option><option value="medium">Medium</option><option value="weak">Weak</option>
       </select>
     </label>
-    <label>Company <select id="jf-company"><option value="">All</option></select></label>
+    <label>Company
+      <select id="jf-company">
+        <option value="">Any size</option><option value="big">Big / well-known</option><option value="mid">Mid-size</option>
+        <option value="small">Small</option><option value="startup">Startup</option>
+      </select>
+    </label>
     <label><input type="checkbox" id="jf-eligible" checked /> Eligible only</label>
     <label><input type="checkbox" id="jf-expired" /> Include expired</label>
+    <label><input type="checkbox" id="jf-ignored" /> Show ignored</label>
     <button id="jexport-btn" class="runbtn" style="margin-left:auto" title="Download current filtered jobs as CSV">⬇ Export CSV</button>
   </div>
   <div id="jobs-list"></div>
@@ -386,15 +441,16 @@ const SIGNAL_TABS = [
   ["service_for_sale", "For Sale"], ["competition", "Competitions"],
   ["open_source", "Open Source"], ["paid_bounty", "Bounties"],
 ];
-const DOMAINS = ["ai","ml","rag","agents","automation","n8n","cybersecurity","devops","data","scripts","tools"];
+const DOMAINS = ["ai","ml","rag","agents","automation","n8n","web","cybersecurity","devops","data","scripts","tools"];
 const STATUSES = ["new","interested","doing","done","ignored"];
 const RATING_KEYS = ["demand","monetization","buildability","learning","portfolio","reuse","complexity","confidence"];
 
 const state = { view:"radar", section:"ideas", layout:"feed",
-                signal:"", domain:"", build_type:"", sort:"radar",
+                signal:"", kind:"", domain:"", build_type:"", sort:"radar",
                 min_score:"", max_hours:"", difficulty:"", currency:"", status:"", show_hidden:false,
                 jobs:{ role_type:"", work_mode:"", match_tier:"", company_tier:"",
-                       eligible_only:true, include_expired:false },
+                       eligible_only:true, include_expired:false, location:"smart", include_ignored:false,
+                       kind:"jobs", sort:"best", max_age:"", min_lpa:"", ppo_only:false, winter_only:false },
                 profile:null };
 
 const esc = s => (s||"").replace(/[&<>"]/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
@@ -416,8 +472,12 @@ function valuation(val_amount, val_currency) {
   }
   return '<span class="none">—</span>';
 }
-function scoreCell(s) {
-  if (s == null) return '<span class="score lo">—<small>unscored</small></span>';
+function scoreCell(s, self) {
+  const own = (self == null) ? "" : `<span class="score selfs" title="Self score (deterministic, no AI): money + directness + AI/ML fit + clarity + freshness + low competition">S${(+self).toFixed(0)}</span>`;
+  return scoreCellAI(s) + own;
+}
+function scoreCellAI(s) {
+  if (s == null) return '<span class="score lo">—<small>no AI score</small></span>';
   const cls = s >= 65 ? "hi" : s >= 40 ? "mid" : "lo";
   return `<span class="score ${cls}">${s.toFixed(0)}</span>`;
 }
@@ -443,6 +503,7 @@ async function loadRadar() {
   const p = new URLSearchParams();
   if (state.section) p.set("section", state.section);
   if (state.signal) p.set("signal", state.signal);
+  if (state.kind) p.set("kind", state.kind);
   if (state.domain) p.set("domain", state.domain);
   if (state.build_type) p.set("build_type", state.build_type);
   if (state.sort) p.set("sort", state.sort);
@@ -453,7 +514,8 @@ async function loadRadar() {
   if (state.status) p.set("status", state.status);
   if (state.show_hidden) p.set("show_hidden", "true");
   const data = await (await fetch("/api/items?" + p.toString())).json();
-  renderTabs(data.signals); renderDomains(data.domains); renderBuildTypes(data.build_types||{});
+  if (state.section === "ideas") renderKindTabs(data.kinds || {}); else renderTabs(data.signals);
+  renderDomains(data.domains); renderBuildTypes(data.build_types||{});
   state.layout === "table" ? renderTable(data.items) : renderFeed(data.items);
 }
 
@@ -463,6 +525,22 @@ function renderTabs(counts) {
     return `<button class="tab ${slug===state.signal?'active':''}" data-sig="${slug}">${label}<span class="n">${n}</span></button>`;
   }).join("");
   document.querySelectorAll(".tab").forEach(b => b.onclick = () => { state.signal=b.dataset.sig; loadRadar(); });
+}
+// Ideas are partitioned by legitimacy kind (app/ideaquality.py): every shown idea is exactly one.
+const KIND_TABS = [["", "All ideas"], ["paid_task", "💰 Paid tasks"], ["demand", "📣 Market demand"],
+                   ["product", "🚀 Proven products"]];
+const KIND_LABEL = { paid_task:"💰 Paid task", demand:"📣 Demand", product:"🚀 Product" };
+const KIND_HELP = {
+  paid_task: "Someone pays for this build: bounty, client brief with budget, sponsor task",
+  demand: "People are explicitly asking for this to exist",
+  product: "Already built and in the market — inspiration, often with revenue / sale-price evidence",
+};
+function renderKindTabs(counts) {
+  g("tabs").innerHTML = KIND_TABS.map(([slug, label]) => {
+    const n = slug === "" ? (counts.all||0) : (counts[slug]||0);
+    return `<button class="tab ${slug===state.kind?'active':''}" data-kind="${slug}" title="${esc(KIND_HELP[slug]||'')}">${label}<span class="n">${n}</span></button>`;
+  }).join("");
+  document.querySelectorAll(".tab[data-kind]").forEach(b => b.onclick = () => { state.kind = b.dataset.kind; loadRadar(); });
 }
 function renderDomains(counts) {
   g("domains").innerHTML = DOMAINS.filter(d => counts[d]).map(d =>
@@ -508,7 +586,7 @@ function renderTable(items) {
     const btTag = it.build_type && it.build_type !== 'other'
       ? `<span class="tag btype-tag">${BUILD_TYPE_LABELS[it.build_type]||it.build_type}</span>` : '';
     return `<tr data-id="${it.id}">
-      <td>${scoreCell(it.opportunity_score)}</td>
+      <td>${scoreCell(it.opportunity_score, it.self_score)}</td>
       <td>${money(it.reward_usd, it.reward_inr, it.reward_amount, it.reward_currency)}</td>
       <td>${valuation(it.valuation_amount, it.valuation_currency)}</td>
       <td>${effortCell(it.est_hours, it.difficulty)}</td>
@@ -553,12 +631,15 @@ function ideaCard(it) {
   // The "who needs it" line keys off ANALYSIS STATE, not it.problem — an approved/rejected row can
   // have an empty problem and must not be mislabeled "not analyzed". Un-vetted raw listings get a
   // neutral, non-alarming note; they're still fully browsable, just not enriched.
+  const snip = (it.snippet || "").trim();
   const who = it.problem ? esc(it.problem)
-            : analyzed ? '<span class="none">No one-line summary — open the original for details</span>'
-            : '<span class="icraw">Raw listing — not yet vetted</span>';
-  const badge = vetted ? '<span class="vbadge">★ vetted</span>' : '';
+            : snip ? esc(snip.length > 220 ? snip.slice(0, 220) + "…" : snip)
+            : '<span class="none">Open the original for details</span>';
+  const badge = vetted ? '<span class="vbadge">★ AI-vetted</span>' : '';
+  const kind = it.idea_kind ? `<span class="kbadge ${it.idea_kind}" title="${esc(KIND_HELP[it.idea_kind]||'')}">${KIND_LABEL[it.idea_kind]}</span>` : '';
+  const srcName = it.sources ? `<span class="srcname">via ${esc(it.sources.split(",").join(", "))}</span>` : '';
   return `<div class="icard ${vetted ? 'vetted' : 'plain'}" data-id="${it.id}">
-    <div class="ictop"><div class="ictitle">${esc(it.title)}</div>${scoreCell(it.opportunity_score)}</div>
+    <div class="ictop"><div class="ictitle">${kind}${esc(it.title)}${srcName}</div>${scoreCell(it.opportunity_score, it.self_score)}</div>
     <div class="icwho">${who}</div>
     ${earningChip(it)}
     <div class="icmeta">${badge}${compBadge()}${btTag}${effortCell(it.est_hours, it.difficulty)}${reward}${val}${src}</div>
@@ -578,15 +659,18 @@ function renderFeed(items) {
 // Mirrors cli.py's SECTION_SOURCES so the source popover only offers the current section's
 // sources (Upwork under Ideas, Devpost/Kaggle under Competitions, Remotive under Jobs).
 const SECTION_SRC = {
-  ideas: [["hackernews","Hacker News"],["reddit","Reddit"],["github","GitHub"],
-          ["producthunt","ProductHunt"],["algora","Algora"],["upwork","Upwork"]],
+  ideas: [["freelancer","Freelancer.com (paid briefs)"],["superteam","Superteam Earn"],["opire","Opire bounties"],
+          ["algora","Algora bounties"],["github","GitHub bounties"],["upwork","Upwork"],
+          ["hackernews","Hacker News"],["reddit","Reddit"],["trustmrr","TrustMRR (verified revenue)"],
+          ["producthunt","ProductHunt"],["yc_rfs","YC Requests for Startups"]],
   competitions: [["devpost","Devpost"],["kaggle","Kaggle"]],
-  jobs: [["remoteok","RemoteOK"],["arbeitnow","Arbeitnow"],["themuse","The Muse"],
-         ["himalayas","Himalayas"],["remotive","Remotive"],
-         ["greenhouse","Greenhouse"],["lever","Lever"],["ashby","Ashby"],
-         ["adzuna","Adzuna"],["jooble","Jooble"],
-         ["linkedin","LinkedIn"],["naukri","Naukri"],["wellfound","Wellfound"],
-         ["cutshort","Cutshort"],["indeed","Indeed"]],
+  jobs: [["workday","Big-company careers (Workday: NVIDIA, Adobe, Intel…)"],["amazon","Amazon"],["google","Google"],
+         ["greenhouse","Greenhouse boards"],["lever","Lever boards"],["ashby","Ashby boards"],["smartrecruiters","SmartRecruiters"],
+         ["indeed","Indeed India"],["internshala","Internshala"],["unstop","Unstop"],["linkedin","LinkedIn"],
+         ["simplify","SimplifyJobs lists"],["remoteok","RemoteOK"],["arbeitnow","Arbeitnow"],["themuse","The Muse"],
+         ["himalayas","Himalayas"],["remotive","Remotive"],["jobicy","Jobicy"],["weworkremotely","We Work Remotely"],
+         ["workingnomads","Working Nomads"],["adzuna","Adzuna"],["jooble","Jooble"],
+         ["naukri","Naukri (headless)"],["wellfound","Wellfound (headless)"],["cutshort","Cutshort (headless)"]],
 };
 function rebuildSources(sec) {
   const list = SECTION_SRC[sec] || SECTION_SRC.ideas;
@@ -606,7 +690,7 @@ function switchSection(sec) {
   g("radar").style.display = (!isJobs && state.view === "radar") ? "" : "none";
   g("recs").style.display  = (!isJobs && state.view === "recs")  ? "" : "none";
   // Section is a different universe: clear cross-section facet filters so counts stay consistent.
-  state.signal = ""; state.domain = ""; state.build_type = "";
+  state.signal = ""; state.kind = ""; state.domain = ""; state.build_type = "";
   rebuildSources(sec);
   if (isJobs) { loadProfile(); loadJobs(); }
   else refresh();
@@ -710,73 +794,123 @@ async function uploadResume(file) {
 }
 
 // ── jobs feed ─────────────────────────────────────────────────────────────────
-async function loadJobs() {
+function jobParams() {
   const jf = state.jobs, p = new URLSearchParams();
-  if (jf.role_type) p.set("role_type", jf.role_type);
   if (jf.work_mode) p.set("work_mode", jf.work_mode);
   if (jf.match_tier) p.set("match_tier", jf.match_tier);
   if (jf.company_tier) p.set("company_tier", jf.company_tier);
   p.set("eligible_only", jf.eligible_only ? "true" : "false");
+  p.set("location", jf.location || "smart");
+  p.set("kind", jf.kind || "jobs");
+  p.set("sort", jf.sort || "best");
+  if (jf.max_age) p.set("max_age_days", jf.max_age);
+  if (jf.min_lpa) p.set("min_lpa", jf.min_lpa);
+  if (jf.kind === "internships" && jf.ppo_only) p.set("ppo_only", "true");
+  if (jf.kind === "internships" && jf.winter_only) p.set("winter_only", "true");
   if (jf.include_expired) p.set("include_expired", "true");
+  if (jf.include_ignored) p.set("include_ignored", "true");
+  return p;
+}
+async function loadJobs() {
   let data;
-  try { data = await (await fetch("/api/jobs?" + p.toString())).json(); }
+  try { data = await (await fetch("/api/jobs?" + jobParams().toString())).json(); }
   catch { g("jobs-list").innerHTML = '<div class="empty">Couldn\'t load jobs.</div>'; return; }
   renderJobs(data);
 }
+function renderJobTabs(t) {
+  const jf = state.jobs;
+  const tab = (k, label, n) => `<button class="tab ${jf.kind === k ? 'active' : ''}" data-jkind="${k}">${label}<span class="n">${n ?? 0}</span></button>`;
+  let html = tab("jobs", "💼 Jobs (full-time / new-grad)", t.jobs) + tab("internships", "🎓 Internships", t.internships) + tab("all", "All", t.all);
+  if (jf.kind === "internships") {
+    html += `<span class="jtoggles">
+      <label title="Mentions a pre-placement offer / full-time conversion"><input type="checkbox" id="jf-ppo" ${jf.ppo_only ? "checked" : ""}/> 🤝 PPO chance <span class="n">${t.ppo ?? 0}</span></label>
+      <label title="Winter, spring or 6-month internships that fit your final semester"><input type="checkbox" id="jf-winter" ${jf.winter_only ? "checked" : ""}/> ❄️ Winter / 6-month <span class="n">${t.winter ?? 0}</span></label>
+    </span>`;
+  }
+  g("jtabs").innerHTML = html;
+  document.querySelectorAll("#jtabs [data-jkind]").forEach(b => b.onclick = () => { state.jobs.kind = b.dataset.jkind; loadJobs(); });
+  if (g("jf-ppo")) g("jf-ppo").onchange = e => { state.jobs.ppo_only = e.target.checked; loadJobs(); };
+  if (g("jf-winter")) g("jf-winter").onchange = e => { state.jobs.winter_only = e.target.checked; loadJobs(); };
+}
 function renderJobs(data) {
   const jobs = data.jobs || [], f = data.facets || {};
+  state.gradYear = data.grad_year || 2027;
   if (typeof data.has_resume === "boolean") g("jbanner").style.display = data.has_resume ? "none" : "";
-  fillSelect("jf-role", f.role_types, JOB_FILTER_ORDER.role, state.jobs.role_type);
+  renderJobTabs(data.tabs || {});
   fillSelect("jf-mode", f.work_modes, JOB_FILTER_ORDER.mode, state.jobs.work_mode);
-  fillSelect("jf-company", f.company_tiers, JOB_FILTER_ORDER.company, state.jobs.company_tier);
   if (!jobs.length) {
-    g("jobs-list").innerHTML = '<div class="empty">No matching jobs yet — loosen the filters, or save your résumé and hit <b>▶ Run full scan</b> above to fetch fresh intern / new-grad openings.</div>';
+    const what = state.jobs.kind === "internships" ? "internships" : "jobs";
+    g("jobs-list").innerHTML = `<div class="empty">No matching ${what} — loosen the filters (Posted within / Location), or hit <b>▶ Run full scan</b> above to fetch fresh openings.</div>`;
     return;
   }
   g("jobs-list").innerHTML = `<div class="jfeed">${jobs.map(jobCard).join("")}</div>`;
   document.querySelectorAll(".jcard .applybtn").forEach(a => a.onclick = e => e.stopPropagation());
 }
+const PRIO_CLS = { "Top pick":"p-top", "Strong":"p-strong", "Good":"p-good", "Fair":"p-fair" };
+const PART_LABEL = { fit:"résumé fit", fresh:"freshness", grad_fit:"batch fit", company:"company",
+  package:"package", competition:"competition", trust:"source trust", role:"full-time role",
+  ppo:"PPO chance", timing:"internship timing", verified:"AI-verified eligible", experience:"experience asked",
+  level:"level-II title" };
 function jobCard(j) {
-  const m = j.match || {};
+  const m = j.match || {}, r = j.rank || {};
   const tierCls = "mtier-" + (j.match_tier || "none");
-  const tierLabel = j.match_tier ? (MATCH_TIERS[j.match_tier] || j.match_tier)
-                  : (j.analyzed_at ? "Rated" : "Not yet rated");
-  const score = j.match_score != null ? `<span class="mscore">${(+j.match_score).toFixed(0)}</span>` : "";
-  const fit = locFit(j, m);
+  const tierLabel = j.match_tier ? (MATCH_TIERS[j.match_tier] || j.match_tier) : "Résumé fit";
+  const score = j.match_score != null ? `<span class="mscore">${(+j.match_score).toFixed(0)}</span>`
+              : (j.prescore != null ? `<span class="mscore" title="Free estimate from your résumé's skills — not LLM-rated yet">~${j.prescore}</span>` : "");
+  const fit = (m && JOB_LOC[m.location_fit]) ? m.location_fit : (j.loc_label || locFit(j, m));
   const locBadge = `<span class="jloc ${JOB_LOC[fit].cls}">${JOB_LOC[fit].txt}</span>`;
-  // Highlight strong/good matches; visibly de-emphasize onsite-abroad roles (shown, ranked below).
-  const tierCard = j.match_tier === "strong" ? "tier-strong" : j.match_tier === "good" ? "tier-good" : "";
+  const why = Object.entries(r.parts || {}).map(([k, v]) => `${PART_LABEL[k] || k}: ${v > 0 ? "+" : ""}${(+v).toFixed(0)}`).join(" · ");
+  const prio = r.score != null ? `<span class="prio ${PRIO_CLS[r.label] || ""}" title="Priority ${r.score}/100 — ${esc(why)}">${esc(r.label)} <b>${r.score}</b></span>` : "";
+  const tierCard = r.label === "Top pick" ? "tier-strong" : j.match_tier === "good" ? "tier-good" : "";
   const cardCls = tierCard + (fit === "foreign" ? " loc-foreign" : "");
   const company = j.company ? esc(j.company) : "—";
-  const ctier = j.company_tier ? `<span class="ctier">· ${esc(j.company_tier)}</span>` : "";
-  const role = j.role_type ? `<span class="jchip role">${esc(ROLE_LABELS[j.role_type] || j.role_type)}</span>` : "";
+  const bigco = r.company_tier === "big" ? '<span class="bigco" title="Big / well-known company">🏢 Big co</span>'
+              : r.company_tier ? `<span class="ctier">· ${esc(r.company_tier)}</span>` : "";
+  const roleLbl = r.internship ? "Internship" : (ROLE_LABELS[j.role_type] || "Full-time");
+  const role = `<span class="jchip role">${esc(roleLbl)}</span>`;
   const mode = j.work_mode ? `<span class="jchip ${/remote/i.test(j.work_mode) ? "remote" : ""}">${esc(j.work_mode)}</span>` : "";
-  const loc = j.location ? `<span>📍 ${esc(j.location)}</span>` : "";
-  let salary = "";
-  if (j.valuation_amount != null) {   // salary/stipend = grey reference, never an earnable reward
-    const cur = j.valuation_currency || "USD";
-    const sym = cur === "INR" ? "₹" : cur === "EUR" ? "€" : cur === "GBP" ? "£" : "$";
-    const per = m.salary_period ? "/" + esc(m.salary_period) : "";
-    salary = `<span class="jsalary">💰 ${sym}${Math.round(j.valuation_amount).toLocaleString()}${per}</span>`;
+  const loc = j.location ? `<span title="${esc(j.location)}">📍 ${esc(j.location.length > 42 ? j.location.slice(0, 42) + "…" : j.location)}</span>` : "";
+  const salary = r.pay_label ? `<span class="jsalary pay" title="Salary / stipend as listed (reference)">💰 ${esc(r.pay_label)}</span>` : "";
+  const age = r.age_days;
+  const posted = age == null ? "" : `<span class="jage ${age <= 3 ? "fresh" : age > 30 ? "old" : ""}">🕒 ${age === 0 ? "today" : age === 1 ? "1 day ago" : age + " days ago"}</span>`;
+  const gy = state.gradYear || 2027;
+  const grad = r.grad_fit === "explicit" ? `<span class="gradok" title="The posting names your ${gy} batch">🎓 ${gy} batch ✓</span>`
+             : r.grad_fit === "fresher" ? '<span class="gradok soft" title="Fresher / new-grad friendly wording">🎓 Freshers ✓</span>' : "";
+  const exp = j.experience_required_years != null ? `<span class="jchip">${(+j.experience_required_years) === 0 ? "0 yrs exp" : (+j.experience_required_years) + " yrs exp"}</span>` : "";
+  const ppo = r.ppo ? '<span class="ppo" title="Mentions a pre-placement offer / full-time conversion">🤝 PPO</span>' : "";
+  const season = r.winter ? '<span class="season" title="Winter / spring / 6-month internship — fits your final semester">❄️ Winter / 6-mo</span>'
+               : r.summer27 ? `<span class="season late" title="Summer ${gy} internships are usually for the next batch">☀️ Summer ${gy}</span>` : "";
+  const apps = r.applicants != null ? `<span class="jchip">👥 ${r.applicants} applicants</span>` : "";
+  const src = j.sources ? `<span class="srcname">via ${esc(j.sources.split(",").join(", "))}</span>` : "";
+  let closes = "";
+  if (j.application_deadline) {
+    const dl = Math.ceil((new Date(j.application_deadline.slice(0, 10)) - new Date(new Date().toISOString().slice(0, 10))) / 86400000);
+    const when = dl <= 0 ? "closes today" : dl === 1 ? "closes tomorrow" : `closes in ${dl}d`;
+    closes = `<span class="jcloses ${dl <= 7 ? "urgent" : ""}">⏳ ${when} · ${esc(j.application_deadline.slice(0, 10))}</span>`;
   }
-  const closes = j.application_deadline
-    ? `<span class="jcloses">⏳ closes ${esc(j.application_deadline.slice(0, 10))}</span>` : "";
+  const alts = (j.alts || []).length
+    ? `<div class="jreason">Also listed: ${(j.alts || []).slice(0, 4).map(a =>
+        `<a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.location || "another listing")}</a>`).join(" · ")}</div>` : "";
+  const JSTATUS = ["new", "interested", "applied", "ignored"];
+  const cur = JSTATUS.includes(j.personal_status) ? j.personal_status : "new";
+  const statusSel = `<select class="jstatus" data-id="${j.id}" title="Track this job">${
+    JSTATUS.map(s => `<option value="${s}" ${s === cur ? "selected" : ""}>${s}</option>`).join("")}</select>`;
   const reason = m.reason ? `<div class="jreason">${esc(m.reason)}</div>` : "";
   const timing = m.timing_note ? `<div class="jreason" style="color:var(--accent)">🎓 ${esc(m.timing_note)}</div>` : "";
   const matched = (m.matched_skills || []).slice(0, 8).map(s => `<span class="skill match">${esc(s)}</span>`).join("");
   const gaps = (m.skill_gaps || []).slice(0, 6).map(s => `<span class="skill gap">${esc(s)}</span>`).join("");
   const skills = (matched || gaps) ? `<div class="jskills">${matched}${gaps}</div>` : "";
-  const posted = (j.posted_date || j.last_seen_at || "").slice(0, 10);
-  const foot = closes || (posted ? `<span class="jsalary">posted ${posted}</span>` : "");
   return `<div class="jcard ${cardCls}">
     <div class="jctop">
       <div><div class="jtitle">${esc(j.title)}</div>
-           <div class="jcompany">${company} ${ctier} ${locBadge}</div></div>
-      <span class="mtier ${tierCls}">${esc(tierLabel)}${score}</span>
+           <div class="jcompany">${company} ${bigco} ${locBadge}</div></div>
+      ${prio}
     </div>
-    <div class="jmeta">${role}${mode}${loc}${salary}</div>
-    ${reason}${timing}${skills}
-    <div class="jbottom"><span class="jmeta">${foot}</span>
+    <div class="jmeta">${role}${grad}${ppo}${season}${salary}${posted}${closes}</div>
+    <div class="jmeta">${mode}${exp}${loc}${apps}</div>
+    <div class="jmeta"><span class="mtier ${tierCls}">${esc(tierLabel)}${score}</span>${src}</div>
+    ${reason}${timing}${skills}${alts}
+    <div class="jbottom"><span class="jmeta"></span>${statusSel}
       <a class="applybtn" href="${esc(j.canonical_url)}" target="_blank" rel="noopener">Apply ↗</a></div>
   </div>`;
 }
@@ -784,12 +918,22 @@ function setupJobsUI() {
   g("jpanel-head").onclick = () => g("jpanel").classList.toggle("collapsed");
   g("resume-file").onchange = e => { if (e.target.files[0]) uploadResume(e.target.files[0]); };
   g("jsave").onclick = saveProfile;
-  g("jf-role").onchange = e => { state.jobs.role_type = e.target.value; loadJobs(); };
+  g("jf-loc").onchange = e => { state.jobs.location = e.target.value; loadJobs(); };
+  g("jf-sort").onchange = e => { state.jobs.sort = e.target.value; loadJobs(); };
+  g("jf-age").onchange = e => { state.jobs.max_age = e.target.value; loadJobs(); };
+  g("jf-lpa").onchange = e => { state.jobs.min_lpa = e.target.value; loadJobs(); };
   g("jf-mode").onchange = e => { state.jobs.work_mode = e.target.value; loadJobs(); };
   g("jf-tier").onchange = e => { state.jobs.match_tier = e.target.value; loadJobs(); };
   g("jf-company").onchange = e => { state.jobs.company_tier = e.target.value; loadJobs(); };
   g("jf-eligible").onchange = e => { state.jobs.eligible_only = e.target.checked; loadJobs(); };
   g("jf-expired").onchange = e => { state.jobs.include_expired = e.target.checked; loadJobs(); };
+  g("jf-ignored").onchange = e => { state.jobs.include_ignored = e.target.checked; loadJobs(); };
+  g("jobs-list").addEventListener("change", async e => {
+    const sel = e.target.closest && e.target.closest(".jstatus");
+    if (!sel) return;
+    await setStatus(sel.dataset.id, sel.value);
+    if (sel.value === "ignored" && !state.jobs.include_ignored) loadJobs();
+  });
 }
 
 async function loadRecs() {
@@ -809,7 +953,7 @@ function card(it) {
   return `<div class="card" data-id="${it.id}">
     <div class="ct">${esc(it.title)}</div>
     <div class="cp">${esc(it.problem||"")}</div>
-    <div class="cmeta">${scoreCell(it.opportunity_score)} · ${effortCell(it.est_hours,it.difficulty)}${reward?" · "+reward:""}</div>
+    <div class="cmeta">${scoreCell(it.opportunity_score, it.self_score)} · ${effortCell(it.est_hours,it.difficulty)}${reward?" · "+reward:""}</div>
   </div>`;
 }
 
@@ -874,7 +1018,7 @@ function renderDetail(d) {
   return `<div class="phead">
       <button class="pclose" onclick="closeDetail()">×</button>
       <div style="font-weight:600;font-size:16px">${esc(it.title)}</div>
-      <div class="meta">${scoreCell(it.opportunity_score)} &nbsp; ${effortCell(it.est_hours,it.difficulty)} &nbsp; ${money(it.reward_usd,it.reward_inr,it.reward_amount,it.reward_currency)}${it.valuation_amount != null ? " &nbsp; " + valuation(it.valuation_amount, it.valuation_currency) : ""}</div>
+      <div class="meta">${scoreCell(it.opportunity_score, it.self_score)} &nbsp; ${effortCell(it.est_hours,it.difficulty)} &nbsp; ${money(it.reward_usd,it.reward_inr,it.reward_amount,it.reward_currency)}${it.valuation_amount != null ? " &nbsp; " + valuation(it.valuation_amount, it.valuation_currency) : ""}</div>
       <div style="margin-top:6px">${tags(it.signals, it.domains)}</div>
     </div>
     <div class="pbody">
@@ -956,17 +1100,7 @@ g("export-btn").onclick = () => {
   window.location.href = "/api/items/export?" + p.toString();
 };
 
-g("jexport-btn").onclick = () => {
-  const p = new URLSearchParams();
-  const jf = state.jobs;
-  if (jf.role_type) p.set("role_type", jf.role_type);
-  if (jf.work_mode) p.set("work_mode", jf.work_mode);
-  if (jf.match_tier) p.set("match_tier", jf.match_tier);
-  if (jf.company_tier) p.set("company_tier", jf.company_tier);
-  p.set("eligible_only", jf.eligible_only ? "true" : "false");
-  if (jf.include_expired) p.set("include_expired", "true");
-  window.location.href = "/api/jobs/export?" + p.toString();
-};
+g("jexport-btn").onclick = () => { window.location.href = "/api/jobs/export?" + jobParams().toString(); };
 
 // ── run controls: scrape / analyze / rescore, driven from the page ───────────
 // POST /api/run kicks off a background run on the server; we then poll

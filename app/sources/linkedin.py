@@ -94,7 +94,9 @@ class LinkedInSource(Source):
         seen: set[str] = set()
         emitted = 0
         try:
-            for query in settings.linkedin_queries:
+            from ._jobutil import job_queries
+
+            for query in job_queries(settings.linkedin_queries):
                 for page in range(settings.linkedin_max_pages):
                     if emitted >= settings.linkedin_max_items:
                         return

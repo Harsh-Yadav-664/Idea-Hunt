@@ -23,6 +23,7 @@ emptying `ALGORA_ORGS`.
 
 from __future__ import annotations
 
+import html
 import re
 from collections.abc import Iterator
 
@@ -70,6 +71,7 @@ class AlgoraSource(Source):
         if not board:
             return
         bounties = _extract_bounties(board)
+        titles = _extract_titles(board)
         kept = 0
         # Best-first within the org so the per-org cap keeps the biggest bounties.
         for url, amount in sorted(bounties.items(), key=lambda kv: kv[1], reverse=True):
@@ -79,13 +81,18 @@ class AlgoraSource(Source):
                 continue
             seen.add(url)
             kept += 1
+            m = _SLUG_RE.search(url)
+            where = f"{m.group(1)}/{m.group(2)}#{m.group(3)}" if m else org
+            issue_title = titles.get(url)
             yield RawItem(
                 source_name=self.name,
                 source_url=url,
                 canonical_url=url,
-                title=_title_for(url),
+                title=f"{issue_title} ({where})" if issue_title else _title_for(url),
+                description=(f"Algora bounty: ${amount:,.0f} on {where}. Solve the GitHub issue, open a PR, "
+                             f"get paid through Algora. {issue_title or ''}"),
                 default_category=self.default_category,
-                raw_tags=["algora", org],
+                raw_tags=["algora", org, "bounty"],
                 raw_reward_text=f"${amount:,.0f}",
                 reward_amount=amount,
                 reward_currency="USD",
@@ -124,6 +131,22 @@ def _extract_bounties(html_text: str) -> dict[str, float]:
         if url not in best or amount > best[url]:
             best[url] = amount
     return best
+
+
+_ANCHOR_RE = re.compile(r'<a href="(https://github\.com/[\w.-]+/[\w.-]+/issues/\d+)"[^>]*>(.*?)</a>', re.S)
+_TAGS_RE = re.compile(r"<[^>]+>")
+
+
+def _extract_titles(html_text: str) -> dict[str, str]:
+    """Issue URL → issue title, read from the board's issue anchor (its last text part is the title;
+    the first is the 'repo#number' label)."""
+    out: dict[str, str] = {}
+    for m in _ANCHOR_RE.finditer(html_text):
+        parts = [p.strip() for p in _TAGS_RE.split(m.group(2)) if p.strip()]
+        parts = [html.unescape(p) for p in parts if not re.fullmatch(r"[\w.-]+#\d+", p)]
+        if parts and m.group(1) not in out:
+            out[m.group(1)] = parts[-1][:160]
+    return out
 
 
 def _title_for(url: str) -> str:

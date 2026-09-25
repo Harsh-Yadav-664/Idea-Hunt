@@ -207,7 +207,10 @@ def run_rescore() -> int:
     db.init_schema(conn)
     try:
         n = rescore(conn)
+        from .selfscore import run_selfscore
+
+        m = run_selfscore(conn)
     finally:
         conn.close()
-    print(f"[rescore] done — scored {n} analyzed item(s)")
+    print(f"[rescore] done — AI-scored {n} analyzed item(s); self-scored {m} item(s)")
     return n

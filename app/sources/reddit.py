@@ -36,6 +36,8 @@ from ..rewards import parse_any_amount
 from .base import Source
 
 REDDIT_WEB = "https://www.reddit.com"
+# Anonymous RSS has a small per-IP budget; pace subs well apart so a scan doesn't exhaust it mid-way.
+_REDDIT_MIN_DELAY = 5.0
 DESCRIPTION_MAX = 2000  # PRD §7: truncate raw description
 _NS = {"atom": "http://www.w3.org/2005/Atom"}
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -55,7 +57,7 @@ class RedditSource(Source):
     default_category = "freelance-gig"   # base signal build_request; classifier refines
 
     def __init__(self, client: RateLimitedClient | None = None):
-        self._client = client or RateLimitedClient(settings.request_delay_seconds)
+        self._client = client or RateLimitedClient(max(settings.request_delay_seconds, _REDDIT_MIN_DELAY))
         self._owns_client = client is None
 
     def fetch(self) -> Iterator[RawItem]:
@@ -104,6 +106,7 @@ class RedditSource(Source):
     def _to_item(self, entry: ET.Element, sub: str, seen: set[str]) -> RawItem | None:
         link_el = entry.find("atom:link", _NS)
         url = (link_el.get("href") if link_el is not None else "") or ""
+        url = url.replace("://old.reddit.com/", "://www.reddit.com/")  # one identity per post, whichever host served it
         title = (self._el_text(entry, "atom:title") or "").strip()
         if not url or not title or url in seen:
             return None

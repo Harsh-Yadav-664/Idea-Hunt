@@ -17,23 +17,36 @@ import sys
 from . import db
 from .pipeline import run as run_pipeline
 from .sources.adzuna import AdzunaSource
+from .sources.amazon import AmazonSource
 from .sources.algora import AlgoraSource
 from .sources.arbeitnow import ArbeitnowSource
-from .sources.ats import AshbySource, GreenhouseSource, LeverSource
+from .sources.ats import AshbySource, GreenhouseSource, LeverSource, SmartRecruitersSource
 from .sources.devpost import DevpostSource
+from .sources.freelancer import FreelancerSource
 from .sources.github import GitHubSource
+from .sources.google_careers import GoogleCareersSource
 from .sources.himalayas import HimalayasSource
+from .sources.internshala import InternshalaSource
 from .sources.hn import HackerNewsSource
+from .sources.indeed_api import IndeedAPISource
 from .sources.jobscrape import CutshortSource, IndeedSource, NaukriSource, WellfoundSource
 from .sources.jooble import JoobleSource
 from .sources.kaggle import KaggleSource
 from .sources.linkedin import LinkedInSource
+from .sources.opire import OpireSource
 from .sources.producthunt import ProductHuntSource
 from .sources.reddit import RedditSource
 from .sources.remoteok import RemoteOKSource
+from .sources.remoteboards import JobicySource, WeWorkRemotelySource, WorkingNomadsSource
 from .sources.remotive import RemotiveSource
+from .sources.simplify import SimplifySource
+from .sources.superteam import SuperteamSource
 from .sources.themuse import TheMuseSource
+from .sources.trustmrr import TrustMRRSource
+from .sources.unstop import UnstopSource
 from .sources.upwork import UpworkSource
+from .sources.workday import WorkdaySource
+from .sources.yc_rfs import YCRFSSource
 
 # Source registry — new sources register here. `scrape` runs the Ideas group by default;
 # `scrape --sources hackernews` runs a subset; `scrape --section competitions` runs a whole
@@ -48,43 +61,67 @@ SOURCES = {
     "upwork": UpworkSource,
     "producthunt": ProductHuntSource,
     "algora": AlgoraSource,
+    # Ideas — direct paid tasks (Wave 9): client briefs / funded bounties you build and submit
+    "freelancer": FreelancerSource,
+    "opire": OpireSource,
+    "superteam": SuperteamSource,
+    # Ideas — proven products with verified revenue / sale price, and curated startup requests
+    "trustmrr": TrustMRRSource,
+    "yc_rfs": YCRFSSource,
     # Competitions
     "devpost": DevpostSource,
     "kaggle": KaggleSource,
-    # Jobs — keyless APIs (always active)
+    # Jobs — big-company career sites (official, keyless)
+    "workday": WorkdaySource,
+    "amazon": AmazonSource,
+    "google": GoogleCareersSource,
+    # Jobs — India boards (keyless)
+    "indeed": IndeedAPISource,
+    "internshala": InternshalaSource,
+    "unstop": UnstopSource,
+    "linkedin": LinkedInSource,
+    # Jobs — company ATS boards (curated companies, keyless)
+    "greenhouse": GreenhouseSource,
+    "lever": LeverSource,
+    "ashby": AshbySource,
+    "smartrecruiters": SmartRecruitersSource,
+    # Jobs — curated new-grad / internship lists + remote boards (keyless)
+    "simplify": SimplifySource,
     "remoteok": RemoteOKSource,
     "arbeitnow": ArbeitnowSource,
     "themuse": TheMuseSource,
     "himalayas": HimalayasSource,
     "remotive": RemotiveSource,
-    # Jobs — ATS boards (curated slugs, no keys)
-    "greenhouse": GreenhouseSource,
-    "lever": LeverSource,
-    "ashby": AshbySource,
+    "jobicy": JobicySource,
+    "weworkremotely": WeWorkRemotelySource,
+    "workingnomads": WorkingNomadsSource,
     # Jobs — key-gated aggregators
     "adzuna": AdzunaSource,
     "jooble": JoobleSource,
-    # Jobs — opt-in / best-effort
-    "linkedin": LinkedInSource,
+    # Jobs — best-effort JS sites via the Obscura headless browser
     "naukri": NaukriSource,
     "wellfound": WellfoundSource,
     "cutshort": CutshortSource,
-    "indeed": IndeedSource,
+    "indeed_web": IndeedSource,
 }
 
 # Wave 4 sections: the default scan hits Ideas only; Competitions and Jobs are opt-in scans that
 # each target their own source group (mirrors the DB `section` axis so a scan and its feed agree).
-IDEA_SOURCES = ["hackernews", "reddit", "github", "upwork", "producthunt", "algora"]
+IDEA_SOURCES = ["hackernews", "reddit", "github", "upwork", "producthunt", "algora",
+                "freelancer", "opire", "superteam", "trustmrr", "yc_rfs"]
 COMPETITION_SOURCES = ["devpost", "kaggle"]
 JOB_SOURCES = [
-    # Keyless APIs — reliable, always active
-    "remoteok", "arbeitnow", "themuse", "himalayas", "remotive",
-    # ATS boards — keyless, fail-soft per slug
-    "greenhouse", "lever", "ashby",
+    # Official company career sites — most trustworthy, big companies
+    "workday", "amazon", "google", "greenhouse", "lever", "ashby", "smartrecruiters",
+    # India fresher / campus boards
+    "indeed", "internshala", "unstop", "linkedin",
+    # Curated new-grad + internship lists, remote boards
+    "simplify", "remoteok", "arbeitnow", "themuse", "himalayas", "remotive",
+    "jobicy", "weworkremotely", "workingnomads",
     # Key-gated aggregators — self-skip when keys absent
     "adzuna", "jooble",
-    # Opt-in / best-effort — self-skip when disabled or Obscura absent
-    "linkedin", "naukri", "wellfound", "cutshort", "indeed",
+    # Best-effort JS sites — self-skip when disabled or Obscura absent
+    "naukri", "wellfound", "cutshort",
 ]
 SECTION_SOURCES = {
     "ideas": IDEA_SOURCES,
@@ -102,8 +139,10 @@ def cmd_scrape(args: argparse.Namespace) -> None:
     if unknown:
         raise SystemExit(f"unknown source(s): {', '.join(unknown)}. known: {', '.join(SOURCES)}")
 
-    sources = [SOURCES[n]() for n in names]
-    stats = run_pipeline(sources)
+    from . import scan
+
+    section = getattr(args, "section", None) or "ideas"
+    stats = scan.scrape([SOURCES[n]() for n in names], getattr(args, "limit", None))
     stored = stats["inserted"] + stats["merged"] + stats["updated"] + stats["flagged"]
     print(
         f"[scrape] done — fetched={stats['fetched']} skipped={stats['skipped']} "
@@ -112,6 +151,16 @@ def cmd_scrape(args: argparse.Namespace) -> None:
         f"updated={stats['updated']} flagged={stats['flagged']}) "
         f"closed={stats['closed']} source_errors={stats['source_errors']}"
     )
+    if getattr(args, "analyze", False):
+        _, _, analyze_cap = scan.caps(getattr(args, "limit", None))
+        if section == "jobs" and not args.sources:
+            from .jobmatch import run_jobmatch
+
+            run_jobmatch(limit=analyze_cap)
+        else:
+            from .analyze import run_analysis
+
+            run_analysis(section=None if args.sources else section, limit=analyze_cap)
 
 
 def cmd_analyze(args: argparse.Namespace) -> None:
@@ -130,6 +179,55 @@ def cmd_jobmatch(args: argparse.Namespace) -> None:
     from .jobmatch import run_jobmatch
 
     run_jobmatch(limit=args.limit, force=args.force)
+
+
+def cmd_cleanideas(args: argparse.Namespace) -> None:
+    """Apply the Ideas legitimacy rules (paid task / demand / product, else hidden) to rows stored by
+    earlier scans, then refresh self scores. No LLM, no network. --dry-run only lists what it would hide."""
+    from .ideaquality import run_reclassify
+    from .selfscore import run_selfscore
+
+    res = run_reclassify(dry_run=args.dry_run)
+    for _id, src, title in res["hidden_rows"][:40]:
+        print(f"  hide #{_id} [{src}] {title[:70]}")
+    verb = "would hide" if args.dry_run else "hid"
+    print(f"[cleanideas] {verb} {res['hidden']} of {res['total']} open idea(s); kept "
+          f"paid_task={res['paid_task']} demand={res['demand']} product={res['product']}")
+    if not args.dry_run:
+        run_selfscore()
+
+
+def cmd_cleanjobs(args: argparse.Namespace) -> None:
+    """Retroactively apply today's deterministic job gates (senior/experience, scam, grad-batch) to
+    jobs already stored by earlier scans, closing the ones that fail. No LLM, no network. Use
+    --dry-run to preview."""
+    from . import jobfilter, jobquality
+
+    conn = db.connect()
+    db.init_schema(conn)
+    grad_year = int(db.get_profile(conn).get("grad_year") or 2027)
+    rows = conn.execute(
+        "SELECT id, title, description FROM items WHERE section='jobs' AND listing_status='open'"
+    ).fetchall()
+    hits: list[tuple[int, str, str]] = []
+    for r in rows:
+        desc = r["description"] or ""
+        for check in (lambda: jobfilter.job_ineligible(r["title"], desc),
+                      lambda: (jobquality.non_tech_role(r["title"]), "non-tech-role"),
+                      lambda: jobquality.scam_check(r["title"], desc),
+                      lambda: jobquality.batch_check(r["title"], desc, grad_year)):
+            drop, reason = check()
+            if drop:
+                hits.append((r["id"], reason, r["title"]))
+                break
+    for _id, reason, title in hits[:40]:
+        print(f"  #{_id} [{reason}] {title[:70]}")
+    if not args.dry_run and hits:
+        conn.executemany("UPDATE items SET listing_status='closed' WHERE id=?", [(h[0],) for h in hits])
+        conn.commit()
+    verb = "would close" if args.dry_run else "closed"
+    print(f"[cleanjobs] {verb} {len(hits)} of {len(rows)} open job(s)")
+    conn.close()
 
 
 def cmd_rescore(args: argparse.Namespace) -> None:
@@ -236,6 +334,13 @@ def main() -> None:
         "--section", choices=list(SECTION_SOURCES),
         help="scan a whole section's source group (default: ideas)",
     )
+    p_scrape.add_argument(
+        "--limit", type=int, help="display cap for this scan (default SCAN_ITEM_CAP; store = limit x SCAN_OVERFETCH_FACTOR)"
+    )
+    p_scrape.add_argument(
+        "--analyze", action="store_true",
+        help="after scraping, vet the pool with the LLM (jobmatch for --section jobs), same as the UI Run button",
+    )
     p_scrape.set_defaults(func=cmd_scrape)
 
     p_show = sub.add_parser("show", help="print the most recent items")
@@ -259,6 +364,14 @@ def main() -> None:
         "--force", action="store_true", help="re-match jobs even if already matched"
     )
     p_jobmatch.set_defaults(func=cmd_jobmatch)
+
+    p_ci = sub.add_parser("cleanideas", help="hide stored ideas that fail the legitimacy rules (no LLM)")
+    p_ci.add_argument("--dry-run", action="store_true", help="only list what would be hidden")
+    p_ci.set_defaults(func=cmd_cleanideas)
+
+    p_clean = sub.add_parser("cleanjobs", help="close stored jobs that fail the current scam/batch/seniority gates (no LLM)")
+    p_clean.add_argument("--dry-run", action="store_true", help="only list what would be closed")
+    p_clean.set_defaults(func=cmd_cleanjobs)
 
     p_rescore = sub.add_parser("rescore", help="recompute opportunity scores, no LLM (Phase 9)")
     p_rescore.set_defaults(func=cmd_rescore)
